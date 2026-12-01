@@ -39,7 +39,7 @@ namespace XRStudy.Task1.Tests
             var sch = ScheduleGenerator.Generate(m_Cfg, 11, "S1", "P01", ConditionOrderMode.Auto, MugOrderMode.Auto, 12);
             return new TrialRecord
             {
-                attemptId = "B1-T01-a1", attemptNumber = 1, planned = sch.blocks[0].trials[0],
+                attemptId = "B1-T01", planned = sch.blocks[0].trials[0],
                 cueTime = 1.5, movementOnsetTime = 1.8, contactTime = 2.3, outcome = TrialOutcome.WrongTarget,
                 contactMugId = "N", contactOwner = "Neutral", contactEffector = "RightHand"
             };

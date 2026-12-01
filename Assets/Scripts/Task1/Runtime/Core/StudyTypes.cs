@@ -17,8 +17,13 @@ namespace XRStudy.Task1
 
     public enum MugShape { Diamond = 0, Triangle = 1, Square = 2 }
 
+    /// <summary>
+    /// How the target is cued. OwnerCommand = a short command naming the owner ("Pick up your mug");
+    /// Highlight = the target mug lights up (ownership stays task-irrelevant, as in the original spec).
+    /// </summary>
+    public enum CueStyle { OwnerCommand = 0, Highlight = 1 }
+
     /// <summary>Which task(s) a session runs. Both = each task gets its own practice and blocks (order counterbalanced).</summary>
-    public enum TaskSelection { Touch = 0, PickPlace = 1, Both = 2 }
 
     /// <summary>Which agent conditions a session runs. Both = counterbalanced within-subject design (Layouts 1 and 2).</summary>
     public enum ConditionSelection { Both = 0, AgentAbsentOnly = 1, AgentPresentOnly = 2 }
@@ -26,7 +31,8 @@ namespace XRStudy.Task1
     /// <summary>Which agent body is shown in Layout 2. Virtual humans come from the team's virtual-humans project.</summary>
     public enum AgentAvatar { Placeholder = 0, VirtualHumanMale = 1, VirtualHumanFemale = 2 }
 
-    /// <summary>Touch = cued touch of the target mug. PickPlace = cued reach-grab-place onto the pad (spec Task 1).</summary>
+    /// <summary>PickPlace = cued reach-grab-place onto the pad (the study task). Touch is no longer offered as a task;
+    /// it remains only as the "mugs fixed in place" mode used while calibrating and by low-level unit tests.</summary>
     public enum StudyTask { Touch = 0, PickPlace = 1 }
 
     /// <summary>Trial state machine states.</summary>
@@ -102,7 +108,7 @@ namespace XRStudy.Task1
             o == TrialOutcome.TrackingLoss || o == TrialOutcome.FocusLoss || o == TrialOutcome.ResearcherPause ||
             o == TrialOutcome.OperatorSkip || o == TrialOutcome.OperatorAbort || o == TrialOutcome.LoggingFailure;
 
-        /// <summary>Attempts that produced no usable response and may be repeated at block end.</summary>
+        /// <summary>Attempts that produced no usable response (logged with valid = 0; not repeated).</summary>
         public static bool IsInvalid(TrialOutcome o) => !IsResponse(o) && o != TrialOutcome.None;
 
         public static TrialOutcome FromFault(FaultReason r) => r switch

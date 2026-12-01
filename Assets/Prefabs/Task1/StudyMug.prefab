@@ -1081,6 +1081,8 @@ MonoBehaviour:
   m_ShapeDiamond: {fileID: 7094014932215987754}
   m_ShapeTriangle: {fileID: 8376133998467857297}
   m_ShapeSquare: {fileID: 1198798386314398237}
+  m_ModelRoot: {fileID: 0}
+  m_PlainRenderers: []
 --- !u!114 &6035324811151126262
 MonoBehaviour:
   m_ObjectHideFlags: 0

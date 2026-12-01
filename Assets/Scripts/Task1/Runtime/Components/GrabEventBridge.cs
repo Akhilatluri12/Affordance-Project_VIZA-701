@@ -38,7 +38,8 @@ namespace XRStudy.Task1
             Receiver?.HandleSelectEntered(m_Mug, IsDesignated(a.interactorObject), Name(a.interactorObject), Key(1, a.interactorObject));
 
         void OnExited(SelectExitEventArgs a) =>
-            Receiver?.HandleSelectExited(m_Mug, IsDesignated(a.interactorObject), Name(a.interactorObject), a.isCanceled, Key(2, a.interactorObject));
+            Receiver?.HandleSelectExited(m_Mug, IsDesignated(a.interactorObject), Name(a.interactorObject), a.isCanceled, Key(2, a.interactorObject),
+                a.interactorObject is Component c ? c.transform : null);
 
         bool IsDesignated(IXRSelectInteractor i) => DesignatedHandSelectFilter.Matches(i, DesignatedHand);
 

@@ -84,9 +84,10 @@ namespace XRStudy.Task1.Editor
             if (mi.animationType != ModelImporterAnimationType.Human) { mi.animationType = ModelImporterAnimationType.Human; mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel; dirty = true; }
             if (mi.importAnimation) { mi.importAnimation = false; dirty = true; }
             if (mi.importCameras || mi.importLights) { mi.importCameras = false; mi.importLights = false; dirty = true; }
-            // No speech or facial animation in this study: drop facial blend shapes and compress the mesh
-            // (keeps the Quest APK and memory small).
-            if (mi.importBlendShapes) { mi.importBlendShapes = false; dirty = true; }
+            // No speech or facial animation in this study: of the facial blend shapes only the eye blinks are kept
+            // (VirtualHumanBlinkOnly strips the rest on import), and the mesh is compressed (Quest APK and memory).
+            if (!mi.importBlendShapes) { mi.importBlendShapes = true; dirty = true; }
+            if (mi.importBlendShapeNormals != ModelImporterNormals.None) { mi.importBlendShapeNormals = ModelImporterNormals.None; dirty = true; }
             if (mi.meshCompression != ModelImporterMeshCompression.Medium) { mi.meshCompression = ModelImporterMeshCompression.Medium; dirty = true; }
             if (mi.materialImportMode != ModelImporterMaterialImportMode.ImportViaMaterialDescription) { mi.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription; dirty = true; }
             if (dirty) mi.SaveAndReimport();
@@ -104,6 +105,7 @@ namespace XRStudy.Task1.Editor
                 mi.SaveAndReimport();
             }
 
+            MakeStudyEyeTextures($"{dir}/Textures");
             ConfigureTextures($"{dir}/Textures");
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
             var inst = (GameObject)PrefabUtility.InstantiatePrefab(model);
@@ -136,6 +138,8 @@ namespace XRStudy.Task1.Editor
             animator.runtimeAnimatorController = controller;
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            inst.AddComponent<AgentIdleBehaviour>();
+            inst.AddComponent<AgentMugReaction>();
             inst.AddComponent<AgentLookAt>();
             inst.AddComponent<SeatedAvatarAligner>();
             foreach (var c in inst.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(c);
@@ -189,18 +193,16 @@ namespace XRStudy.Task1.Editor
             bool eyeball = key.StartsWith("Std_Eye_L") || key.StartsWith("Std_Eye_R");
             bool cutout = key.Contains("Transparency") || key.Contains("Eyelash") || key.Contains("Brow");
 
-            var tex = FindTexture(dir, key, "_Diffuse") ?? FindTexture(dir, key, "_Opacity");
+            var tex = (eyeball ? FindTexture(dir, key, "_StudyDiffuse") : null) ?? FindTexture(dir, key, "_Diffuse") ?? FindTexture(dir, key, "_Opacity");
             var nrm = FindTexture(dir, key, "_Normal");
             m.SetTexture("_BaseMap", tex);
             m.SetColor("_BaseColor", tex ? Color.white : GuessColor(key));
             if (nrm) { m.SetTexture("_BumpMap", nrm); m.EnableKeyword("_NORMALMAP"); } else m.DisableKeyword("_NORMALMAP");
-            m.SetFloat("_Smoothness", eyeball ? 0.1f : key.Contains("Teeth") ? 0.5f : 0.25f);
-            if (eyeball)
-            {
-                m.SetColor("_BaseColor", new Color(0.82f, 0.8f, 0.78f));   // sclera not glowing white
-                m.SetFloat("_SpecularHighlights", 0f); m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
-            }
-            else { m.SetFloat("_SpecularHighlights", 1f); m.DisableKeyword("_SPECULARHIGHLIGHTS_OFF"); }
+            m.SetFloat("_Smoothness", eyeball ? 0.55f : key.Contains("Teeth") ? 0.5f : 0.25f);
+            // Eyeball: the study eye texture already has a visible iris and an off-white sclera; a small specular
+            // highlight gives the eye a catchlight (alive, not glassy).
+            m.SetFloat("_SpecularHighlights", 1f); m.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            if (eyeball) m.SetColor("_SpecColor", new Color(0.35f, 0.35f, 0.35f));
             m.SetFloat("_Cull", cutout ? (float)CullMode.Off : (float)CullMode.Back);
             if (hidden)
             {
@@ -226,6 +228,51 @@ namespace XRStudy.Task1.Editor
             m.enableInstancing = true;
             EditorUtility.SetDirty(m);
             return m;
+        }
+
+        /// <summary>
+        /// CC eyeball textures have a small, light iris that Reallusion's eye shader magnifies through the cornea. With
+        /// a mobile shader (and the cornea hidden) the iris stays tiny and pale and the eyes read as white on the Quest.
+        /// This writes Std_Eye_L/R_StudyDiffuse.png: iris enlarged (irisZoom), iris and limbal ring darkened, sclera
+        /// brought to a natural off-white. The originals are not changed.
+        /// </summary>
+        static void MakeStudyEyeTextures(string folder, float irisZoom = 1.65f, float irisRadius = 0.13f)
+        {
+            foreach (var side in new[] { "L", "R" })
+            {
+                string src = $"{folder}/Std_Eye_{side}_Diffuse.jpg";
+                if (!File.Exists(src)) src = $"{folder}/Std_Eye_{side}_Diffuse.png";
+                if (!File.Exists(src)) continue;
+                string dst = $"{folder}/Std_Eye_{side}_StudyDiffuse.png";
+                var input = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (!input.LoadImage(File.ReadAllBytes(src))) continue;
+                int w = input.width, h = input.height;
+                var px = input.GetPixels();
+                var outPx = new Color[px.Length];
+                var sclera = new Color(0.93f, 0.91f, 0.89f);
+                float rOut = irisRadius * irisZoom;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        float u = (x + 0.5f) / w - 0.5f, v = (y + 0.5f) / h - 0.5f;
+                        float d = Mathf.Sqrt(u * u + v * v);
+                        float su = u / irisZoom + 0.5f, sv = v / irisZoom + 0.5f;
+                        var c = input.GetPixelBilinear(su, sv);
+                        float iris = 1f - Mathf.SmoothStep(rOut - 0.012f, rOut + 0.006f, d);           // 1 inside the iris
+                        float limbal = Mathf.Exp(-Mathf.Pow((d - rOut) / 0.012f, 2f));                   // dark ring at the edge
+                        Color irisCol = c * 0.72f;
+                        Color scleraCol = Color.Lerp(c, sclera, 0.9f);
+                        Color col = Color.Lerp(scleraCol, irisCol, iris) * (1f - 0.45f * limbal);
+                        col.a = 1f;
+                        outPx[y * w + x] = col;
+                    }
+                var output = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                output.SetPixels(outPx);
+                output.Apply();
+                File.WriteAllBytes(dst, output.EncodeToPNG());
+                Object.DestroyImmediate(input); Object.DestroyImmediate(output);
+                AssetDatabase.ImportAsset(dst);
+            }
         }
 
         static Texture2D FindTexture(string dir, string matName, string suffix)

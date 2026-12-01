@@ -70,6 +70,7 @@ namespace XRStudy.Task1
             // Nearest boundary point to the participant's head (horizontal) = middle of the near edge.
             var boundary = best.boundary;
             Vector3 nearest = best.center;
+            Vector3 edgeDir = Vector3.zero;
             float nearestDist = float.PositiveInfinity;
             for (int i = 0; i < boundary.Length; i++)
             {
@@ -78,11 +79,16 @@ namespace XRStudy.Task1
                 Vector3 wb = best.transform.TransformPoint(new Vector3(b.x, 0f, b.y));
                 Vector3 p = ClosestOnSegmentXZ(wa, wb, head);
                 float d = new Vector2(p.x - head.x, p.z - head.z).magnitude;
-                if (d < nearestDist) { nearestDist = d; nearest = p; }
+                if (d < nearestDist) { nearestDist = d; nearest = p; edgeDir = wb - wa; }
             }
-            Vector3 across = best.center - nearest; across.y = 0f;
+            // Square to the nearest edge (not toward the plane's centre), pointing away from the participant.
+            edgeDir.y = 0f;
+            Vector3 across = edgeDir.sqrMagnitude > 1e-6f ? Vector3.Cross(edgeDir.normalized, Vector3.up) : best.center - nearest;
+            across.y = 0f;
+            Vector3 toCentre = best.center - nearest; toCentre.y = 0f;
+            if (Vector3.Dot(across, toCentre) < 0f) across = -across;
             if (across.sqrMagnitude < 1e-4f) { across = m_Head.forward; across.y = 0f; }
-            Status = "Table found.";
+            Status = $"Table found ({best.size.x * 100f:0} x {best.size.y * 100f:0} cm). Check the oval sits on the near edge.";
             return new TableCalibrationData
             {
                 position = new Vector3(nearest.x, best.center.y, nearest.z),

@@ -30,11 +30,12 @@ MonoBehaviour:
   allowOrderCounterbalancing: 1
   handRestPosition_m: {x: 0, y: 0.06}
   handRestSize_m: {x: 0.13, y: 0.09}
-  padPosition_m: {x: 0.33, y: 0.13}
+  padPosition_m: {x: 0, y: 0.2}
   padSize_m: {x: 0.14, y: 0.14}
   showAgent: 1
   agentPosition_m: {x: 0, y: 1.05}
   agentYaw_deg: 180
-  instructionPanelPosition_m: {x: 0, y: 0.8, z: 0.95}
+  instructionPanelPosition_m: {x: 0, y: 0.97, z: 0.95}
   instructionPanelTilt_deg: 12
+  cueTextPosition_m: {x: 0, y: 0.78, z: 0.95}
   experimenterPanelPosition_m: {x: -0.6, y: 0.3, z: 0.3}

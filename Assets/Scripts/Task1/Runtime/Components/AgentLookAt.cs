@@ -3,30 +3,29 @@ using UnityEngine;
 namespace XRStudy.Task1
 {
     /// <summary>
-    /// Humanoid head/eye gaze toward the participant's head via Animator IK (needs IK Pass on the base layer).
-    /// The weights are constant and the target is always the participant, so behaviour is identical across
-    /// trials and conditions and never reacts to trial events.
+    /// Compatibility wrapper. The agent's gaze, face and seated pose now live in <see cref="AgentIdleBehaviour"/> (on the
+    /// same object); this component keeps the public API other scripts and prefabs use and forwards to it.
     /// </summary>
     [RequireComponent(typeof(Animator))]
+    [RequireComponent(typeof(AgentIdleBehaviour))]
     public class AgentLookAt : MonoBehaviour
     {
+        [Tooltip("Participant's head; empty = main camera.")]
         public Transform target;
-        [Range(0f, 1f)] public float weight = 1f;
-        [Range(0f, 1f)] public float bodyWeight = 0.05f;
-        [Range(0f, 1f)] public float headWeight = 0.6f;
-        [Range(0f, 1f)] public float eyesWeight = 0f;   // eyes are not mapped on the CC rigs (see VirtualHumanSetup)
-        [Range(0f, 1f)] public float clampWeight = 0.6f;
 
-        Animator m_Animator;
+        AgentIdleBehaviour m_Idle;
+        AgentIdleBehaviour Idle => m_Idle ? m_Idle : m_Idle = GetComponent<AgentIdleBehaviour>();
 
-        void Awake() => m_Animator = GetComponent<Animator>();
+        void Awake() { if (Idle && target) Idle.participantHead = target; }
 
-        void OnAnimatorIK(int layerIndex)
-        {
-            var t = target ? target : (Camera.main ? Camera.main.transform : null);
-            if (!t) { m_Animator.SetLookAtWeight(0f); return; }
-            m_Animator.SetLookAtWeight(weight, bodyWeight, headWeight, eyesWeight, clampWeight);
-            m_Animator.SetLookAtPosition(t.position);
-        }
+        public bool LookingAtParticipant => Idle && Idle.LookingAtParticipant;
+        public int BlinkShapes => Idle ? Idle.BlinkShapes : 0;
+        public int ExpressionShapes => Idle ? Idle.ExpressionShapes : 0;
+
+        /// <summary>The real table's far edge (centre, on the table top) and the agent's facing.</summary>
+        public void SetTable(Vector3 farEdgeCentreOnTop, Quaternion facing) { if (Idle) Idle.SetTable(farEdgeCentreOnTop, facing); }
+
+        /// <summary>A trial is ready (hand on the oval, before the cue): the agent eases into its fixed response-window state.</summary>
+        public void RestartSequence() { if (Idle) Idle.EnterReady(); }
     }
 }

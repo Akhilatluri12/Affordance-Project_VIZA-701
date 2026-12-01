@@ -1,0 +1,53 @@
+// Unity Editor (Play mode) script for `unity command script eval --file`: runs one simulated session with the
+// TrialSimulator for participant __PID__ (both conditions) and logs [SimDone] <session folder> at the end.
+// __STOPAFTERCHOICE__ = 1 stops after the mug choice once the first block starts (restart-recovery test).
+// __MUG__ = name of the mug the simulated participant chooses ("" = random); __RESUME__ = resume | start-new | guard.
+// Logs [SimCheck] lines: whether any mug had a role or a highlight before the choice.
+using System.Collections;
+using UnityEngine;
+using XRStudy.Task1;
+var flow = Object.FindFirstObjectByType<StudyFlowController>();
+var sim = Object.FindFirstObjectByType<TrialSimulator>();
+var layout = Object.FindFirstObjectByType<LayoutController>();
+var logger = Object.FindFirstObjectByType<DataLogger>();
+IEnumerator Mon()
+{
+    while (flow.Phase == StudyPhase.Setup) { flow.DebugSetParticipant("__PID__"); yield return null; }
+    var cueF = typeof(StudyMug).GetField("m_Cue", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    bool roleBeforeChoice = false, litBeforeChoice = false, sawChoice = false;
+    if ("__RESUME__" == "guard")
+    {
+        while (flow.Phase != StudyPhase.Training) yield return null;
+        yield return new WaitForSecondsRealtime(2f);
+        sim.enabled = false;
+        Debug.Log("[SimCheck] guard test: running the ownership briefing without a mug choice");
+        yield return flow.DebugRunWithoutAssignment("briefing");
+        Debug.Log("[SimCheck] guard result: phase=" + flow.Phase + " lastOutcome=" + typeof(StudyFlowController).GetField("m_LastOutcome", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(flow));
+        Debug.Log("[SimStop] " + logger.SessionDirectory);
+        yield break;
+    }
+    float t0 = Time.unscaledTime;
+    string dir = ""; bool logged = false;
+    while (flow.Phase != StudyPhase.End && flow.Phase != StudyPhase.Aborted && flow.Phase != StudyPhase.Faulted && Time.unscaledTime - t0 < 1200f)
+    {
+        if (logger.SessionDirectory.Length > 0) dir = logger.SessionDirectory;
+        if (!sawChoice && flow.Phase == StudyPhase.Training)
+            foreach (var m in layout.Mugs)
+            {
+                if (m.RoleAssigned) roleBeforeChoice = true;
+                if (flow.AwaitingMugChoice && (bool)cueF.GetValue(m)) litBeforeChoice = true;
+            }
+        if (flow.AwaitingMugChoice) sawChoice = true;
+        if (sawChoice && !flow.AwaitingMugChoice && !roleBeforeChoice && layout.Mugs[0].RoleAssigned && dir.Length > 0 && !logged) { logged = true; Debug.Log($"[SimCheck] {dir}: role before choice={roleBeforeChoice} highlight before choice={litBeforeChoice}"); }
+        if ("__STOPAFTERCHOICE__" == "1" && flow.Phase == StudyPhase.Block) { Debug.Log($"[SimCheck] {dir}: role before choice={roleBeforeChoice} highlight before choice={litBeforeChoice} sawChoice={sawChoice}"); Debug.Log("[SimStop] " + dir); yield break; }
+        yield return null;
+    }
+    Debug.Log("[SimDone] phase=" + flow.Phase + " dir=" + dir);
+}
+flow.DebugSetParticipant("__PID__");
+flow.DebugSetPlan(ConditionSelection.Both);
+sim.chooseMugName = "__MUG__";
+sim.resumeChoice = "__RESUME__" == "guard" ? "start-new" : "__RESUME__";
+sim.Activate();
+layout.StartCoroutine(Mon());
+return "running";

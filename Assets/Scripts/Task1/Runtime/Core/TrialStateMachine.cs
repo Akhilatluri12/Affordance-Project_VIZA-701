@@ -80,8 +80,6 @@ namespace XRStudy.Task1
             Current = new TrialRecord
             {
                 attemptId = attemptId,
-                attemptNumber = trial.attemptNumber,
-                replacesAttemptId = trial.replacesAttemptId,
                 planned = trial,
                 attemptStart = now,
             };
@@ -214,7 +212,7 @@ namespace XRStudy.Task1
 
         void TickTimeout(in FrameInput f, TrialOutcome code)
         {
-            if (Current.cueTime.HasValue && f.time - Current.cueTime.Value >= m_Cfg.cueToContactTimeout_s)
+            if (m_Cfg.cueToContactTimeout_s > 0f && Current.cueTime.HasValue && f.time - Current.cueTime.Value >= m_Cfg.cueToContactTimeout_s)
                 Finish(code, f.time, f.frame, State.ToString());
         }
 
@@ -232,7 +230,7 @@ namespace XRStudy.Task1
                 TickConfirming(f);
                 return;
             }
-            if (Current.contactTime.HasValue && f.time - Current.contactTime.Value >= m_Cfg.grabToPlacementTimeout_s)
+            if (m_Cfg.grabToPlacementTimeout_s > 0f && Current.contactTime.HasValue && f.time - Current.contactTime.Value >= m_Cfg.grabToPlacementTimeout_s)
                 Finish(TrialOutcome.TimeoutBeforePlacement, f.time, f.frame, "AwaitPlacement");
         }
 
@@ -284,7 +282,7 @@ namespace XRStudy.Task1
                     }
                     RecordContact(mugOwner, mugLabel, interactor, t, frame);
                     if (!designatedHand) { Finish(TrialOutcome.NonDesignatedSelection, t, frame, State.ToString()); return; }
-                    if (mugOwner != Current.planned.targetOwner) { Finish(TrialOutcome.WrongTarget, t, frame, State.ToString()); return; }
+                    if (mugOwner != Current.planned.targetOwner) { Current.wrongPickCount++; Finish(TrialOutcome.WrongTarget, t, frame, State.ToString()); return; }
                     m_TargetHeld = true;
                     if (CueVisible) SetCue(false, t, frame);   // cue ends at the grab
                     Enter(TrialState.AwaitPlacement, t, frame, "grab");
@@ -297,6 +295,7 @@ namespace XRStudy.Task1
                         m_TargetHeld = true;
                         m_PendingReleaseCheck = false;
                         Current.flags |= TrialFlags.Regrabbed;
+                        Current.retryCount++;
                         if (State == TrialState.ConfirmingPlacement) Enter(TrialState.AwaitPlacement, t, frame, "regrab");
                     }
                     else Emit("UnexpectedSelection", t, frame, mugLabel, interactor);
@@ -340,7 +339,14 @@ namespace XRStudy.Task1
         {
             if (Task == StudyTask.PickPlace && Current != null)
             {
-                // In pick & place, touching is not a response; only grabs count.
+                // In pick & place, touching is not a response; only grabs count. Designated-hand entries after the cue
+                // are counted for the grab-miss measure (entries that did not end in a grab).
+                if ((State == TrialState.AwaitMovement || State == TrialState.AwaitGrab) &&
+                    effector != null && effector.Contains(m_Cfg.responseHand.ToString()))
+                {
+                    Current.contactEntries++;
+                    Emit("ReachContact", t, frame, mugLabel, effector);
+                }
                 return;
             }
             if (!m_SeenEventKeys.Add(eventKey))

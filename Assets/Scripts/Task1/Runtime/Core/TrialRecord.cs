@@ -24,8 +24,6 @@ namespace XRStudy.Task1
     public class TrialRecord
     {
         public string attemptId;
-        public int attemptNumber;
-        public string replacesAttemptId;
         public PlannedTrial planned;
 
         // Timestamps on the shared monotonic clock (seconds) plus frame indices.
@@ -59,6 +57,27 @@ namespace XRStudy.Task1
         public int slowFrames;
         public float maxFrameDt_s;
         public int trackingDropouts;
+
+        // Data workbook (Task1_PickAndPlace_Data_Workbook): counts and poses per trial
+        /// <summary>Designated-hand entries into a mug's contact volume after the cue, before the trial ended.</summary>
+        public int contactEntries;
+        /// <summary>Re-grabs of the target after letting go of it inside the trial.</summary>
+        public int retryCount;
+        /// <summary>Grabs of a mug other than the cued one (the first one ends the trial as WrongTarget).</summary>
+        public int wrongPickCount;
+        /// <summary>Poses in TABLE coordinates (m; x right, y up, z across the table from the near-edge centre; Euler deg).</summary>
+        public bool hasReleasePose; public Vector3 releaseInteractorPos, releaseInteractorEuler;
+        public bool hasMugPose; public Vector3 mugPos, mugEuler;
+        public bool hasPadPose; public Vector3 padPos, padEuler;
+
+        /// <summary>
+        /// Grab misses: hand entries into a mug that did not end in a grab (entries minus the one that led to the
+        /// first grab after the cue). 0 when the hand went straight in and grabbed.
+        /// </summary>
+        public int MissCount => Math.Max(0, contactEntries - (GrabbedAfterCue ? 1 : 0));
+        public bool GrabbedAfterCue => contactOwner.Length > 0 && cueTime.HasValue && contactTime.HasValue && contactTime.Value >= cueTime.Value;
+        /// <summary>Trial duration: cue onset to the end of the trial (s).</summary>
+        public double? Duration => Diff(endTime, cueTime);
 
         // Layout snapshot (world space, metres)
         public Vector3 tableOrigin;

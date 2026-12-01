@@ -1,0 +1,67 @@
+// Unity Editor (Play mode) script (copy to a .cs file; `unity command script eval --file`): logs Alex's head-turn
+// durations and peak speeds and his gaze-hold lengths over 5 minutes of free behaviour, blink rate, and checks that
+// inside a block the behaviour after each cue is identical across trials. Logs lines starting with [Motion].
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using XRStudy.Task1;
+var flow = Object.FindFirstObjectByType<StudyFlowController>();
+var sim = Object.FindFirstObjectByType<TrialSimulator>();
+var layout = Object.FindFirstObjectByType<LayoutController>();
+var table = Object.FindFirstObjectByType<TableCalibration>();
+var agent = Object.FindFirstObjectByType<AgentPresenceController>(FindObjectsInactive.Include);
+var cfg = Resources.FindObjectsOfTypeAll<ProtocolConfig>().First(c => c.agentPresentLayout);
+void Log(string s) => Debug.Log("[Motion] " + s);
+IEnumerator Run()
+{
+    yield return new WaitForSecondsRealtime(0.5f);
+    if (sim) sim.enabled = false; flow.StopAllCoroutines(); flow.enabled = false;
+    var cam = Camera.main.transform;
+    foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m.GetType().Name.Contains("TrackedPoseDriver")) m.enabled = false;
+    table.Apply(new TableCalibrationData { position = new Vector3(0f, 0.75f, 0f), method = "Debug", depth_m = 0.9f }, false);
+    agent.SetAvatar(cfg.agentAvatar); layout.Apply(cfg.agentPresentLayout, 0); agent.SetPresent(true); agent.SetParticipant(42);
+    cam.position = new Vector3(0f, 1.2f, -0.3f);
+    yield return new WaitForSeconds(3f);
+    var idle = Object.FindObjectsByType<AgentIdleBehaviour>(FindObjectsSortMode.None).First(a => a.isActiveAndEnabled);
+    var holds = new List<float>(); float lastGaze = -1f; int blinks = 0;
+    System.Action<string> on = e => { if (e.StartsWith("gaze:")) { if (lastGaze >= 0f) holds.Add(Time.time - lastGaze); lastGaze = Time.time; } if (e == "blink") blinks++; };
+    idle.BehaviourEvent += on;
+    var turns = new List<(float dur, float peak, float angle)>();
+    Vector3 prev = idle.HeadDirection; bool turning = false; float tStart = 0f, peak = 0f, ang = 0f;
+    float t0 = Time.time;
+    while (Time.time - t0 < 300f)
+    {
+        yield return null;
+        var d = idle.HeadDirection; float sp = Vector3.Angle(prev, d) / Mathf.Max(Time.deltaTime, 1e-4f); prev = d;
+        if (sp > 3f) { if (!turning) { turning = true; tStart = Time.time; peak = 0f; ang = 0f; } peak = Mathf.Max(peak, sp); ang += sp * Time.deltaTime; }
+        else if (turning) { turning = false; float dur = Time.time - tStart; if (ang > 3f) turns.Add((dur, peak, ang)); }
+    }
+    idle.BehaviourEvent -= on;
+    var big = turns.Where(t => t.angle >= 10f).ToList();
+    string Pct(IEnumerable<float> xs) { var v = xs.OrderBy(x => x).ToList(); return v.Count == 0 ? "-" : $"min {v.First():F2}, median {v[v.Count / 2]:F2}, max {v.Last():F2} (n={v.Count})"; }
+    Log("head turns >= 10 deg over 5 min: duration s " + Pct(big.Select(t => t.dur)) + "; peak speed deg/s " + Pct(big.Select(t => t.peak)) + "; angle deg " + Pct(big.Select(t => t.angle)));
+    Log("all head movements: peak speed max " + (turns.Count > 0 ? turns.Max(t => t.peak).ToString("F1") : "-") + " deg/s");
+    Log("gaze holds s: " + Pct(holds) + $"; blinks {blinks / 5f:F1}/min");
+
+    // Block: identical behaviour after every cue, whatever the wait before it
+    agent.BeginBlock();
+    var head = idle.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head);
+    var runs = new List<List<(float t, Vector3 h, float b)>>(); var bt = new List<List<float>>();
+    float[] waits = { 1.4f, 3.2f, 2.1f, 4.0f, 1.6f };
+    for (int k = 0; k < 5; k++)
+    {
+        yield return new WaitForSeconds(waits[k]);
+        agent.CueOnset(); float cue = Time.time; var rec = new List<(float, Vector3, float)>(); var bl = new List<float>();
+        System.Action<string> b2 = e => { if (e == "blink") bl.Add(Time.time - cue); }; idle.BehaviourEvent += b2;
+        while (Time.time - cue < 5f) { rec.Add((Time.time - cue, head.forward, idle.BlinkWeight)); yield return null; }
+        idle.BehaviourEvent -= b2; agent.TrialEnded(); runs.Add(rec); bt.Add(bl);
+    }
+    agent.EndBlock();
+    float maxHead = 0f;
+    for (float tq = 0.05f; tq < 4.9f; tq += 0.1f) { var at = runs.Select(r => r.OrderBy(x => Mathf.Abs(x.t - tq)).First()).ToList(); foreach (var a in at) foreach (var b in at) maxHead = Mathf.Max(maxHead, Vector3.Angle(a.h, b.h)); }
+    Log("block, 5 trials with different waits: blink times after cue = " + string.Join(" | ", bt.Select(l => string.Join(",", l.Select(x => x.ToString("F2"))))) + $"; max head-direction difference {maxHead:F2} deg");
+    Log("DONE");
+}
+layout.StartCoroutine(Run());
+return "ok";

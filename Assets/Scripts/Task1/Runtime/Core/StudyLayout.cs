@@ -37,8 +37,8 @@ namespace XRStudy.Task1
         public Vector2 handRestSize_m = new Vector2(0.13f, 0.09f);
 
         [Header("Placement pad (pick & place task)")]
-        [Tooltip("Table-local centre of the common placement pad (designated-hand side by default).")]
-        public Vector2 padPosition_m = new Vector2(0.33f, 0.13f);
+        [Tooltip("Table-local centre of the common placement pad: straight in front of the participant, between the hand rest and the mugs.")]
+        public Vector2 padPosition_m = new Vector2(0f, 0.20f);
         [Tooltip("Full width (x) and depth (y) of the pad. Set from real mug/table geometry during piloting.")]
         public Vector2 padSize_m = new Vector2(0.14f, 0.14f);
 
@@ -48,8 +48,10 @@ namespace XRStudy.Task1
         public float agentYaw_deg = 180f;
 
         [Header("Panels (table-local, metres; y = height above the table)")]
-        public Vector3 instructionPanelPosition_m = new Vector3(0f, 0.80f, 0.95f);
+        public Vector3 instructionPanelPosition_m = new Vector3(0f, 0.97f, 0.95f);
         public float instructionPanelTilt_deg = 12f;
+        [Tooltip("Where the cue command (\"Pick up your mug\") appears: table-local x, height above the table, depth.")]
+        public Vector3 cueTextPosition_m = new Vector3(0f, 0.78f, 0.95f);
         public Vector3 experimenterPanelPosition_m = new Vector3(-0.6f, 0.3f, 0.3f);
 
         /// <summary>
@@ -85,6 +87,17 @@ namespace XRStudy.Task1
             if (slots == null || slots.Count != 3) { p.Add($"{name}: exactly three mug slots are required."); return p; }
             foreach (Owner o in Enum.GetValues(typeof(Owner)))
                 if (slots.FindAll(s => s.canonicalOwner == o).Count != 1) p.Add($"{name}: each ownership must appear in exactly one slot.");
+            // The pad must not cover the hand rest or sit under a mug (5 cm clearance around each mug centre).
+            Vector2 half = padSize_m * 0.5f, restHalf = handRestSize_m * 0.5f;
+            if (Mathf.Abs(padPosition_m.x - handRestPosition_m.x) < half.x + restHalf.x &&
+                Mathf.Abs(padPosition_m.y - handRestPosition_m.y) < half.y + restHalf.y)
+                p.Add($"{name}: the placement pad overlaps the hand rest.");
+            foreach (var s in slots)
+            {
+                var d = new Vector2(Mathf.Max(0f, Mathf.Abs(s.position_m.x - padPosition_m.x) - half.x),
+                                    Mathf.Max(0f, Mathf.Abs(s.position_m.y - padPosition_m.y) - half.y));
+                if (d.magnitude < 0.05f) p.Add($"{name}: the placement pad is too close to the {s.slotName} mug.");
+            }
             return p;
         }
 

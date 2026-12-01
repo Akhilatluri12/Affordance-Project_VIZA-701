@@ -29,6 +29,57 @@ namespace XRStudy.Task1
         long m_NextEventId;
         float m_LastFlush;
 
+        // Data workbook (Task1_PickAndPlace_Data_Workbook_v2.xlsx): "Individual Measurements" rows and "Summary".
+        public const string WorkbookTemplateResource = "Task1_PickAndPlace_Data_Workbook_v2";
+        readonly List<IndividualMeasurement> m_Individual = new List<IndividualMeasurement>();
+        string m_UserOwnedMug = "";
+        public const string ParticipantMetadataFile = "participant_metadata.json";
+
+        /// <summary>Agent event log: one row per reaction of the agent to a pick of its mug (not a trial-file column).</summary>
+        public static readonly string[] AgentEventHeader =
+        {
+            "sessionId", "participantId", "trials_num", "planned_trial_id", "target_mug", "picked_mug", "picked_mug_name",
+            "grab_time_s", "reaction_start_s", "look_participant_s", "return_start_s", "reaction_end_s", "ended_by",
+        };
+        public string AgentEventFile => $"{m_ParticipantId}_agent_events.csv";
+
+        static string T(double s) => Csv.T(s >= 0 ? s : (double?)null);
+
+        /// <summary>Writes one agent reaction (times on the session clock, s; blank = that phase was not reached) and flushes it.</summary>
+        public void LogAgentReaction(string plannedTrialId, string targetMug, string pickedMugName, double grab, double start, double lookUp, double returnStart, double end, string endedBy)
+        {
+            if (m_Writer == null) return;
+            // trials_num = the workbook row of this trial (committed after the reaction started if the trial was still running).
+            int trialsNum = m_Individual.FindIndex(r => r.plannedTrialId == plannedTrialId) + 1;
+            if (trialsNum <= 0) trialsNum = m_Individual.Count + 1;
+            m_Writer.Append(AgentEventFile, Csv.Row(m_SessionId, m_ParticipantId, Csv.I(trialsNum), plannedTrialId, targetMug, "AgentOwned", pickedMugName,
+                T(grab), T(start), T(lookUp), T(returnStart), T(end), endedBy));
+            m_Writer.Flush();
+        }
+
+        /// <summary>The participant's mug choice and role assignment; also collects the per-trial traceability.</summary>
+        public MugAssignmentRecord ParticipantMetadata { get; private set; }
+
+        /// <summary>Sets the chosen mug (user_owned_mug on every row) and writes participant_metadata.json.</summary>
+        public void SetParticipantMetadata(MugAssignmentRecord rec)
+        {
+            ParticipantMetadata = rec;
+            m_UserOwnedMug = rec?.chosenMugName ?? "";
+            WriteParticipantMetadata();
+        }
+
+        bool WriteParticipantMetadata()
+        {
+            if (m_Writer == null || ParticipantMetadata == null) return true;
+            return m_Writer.WriteFileReplace(ParticipantMetadataFile, new System.Text.UTF8Encoding(false).GetBytes(JsonUtility.ToJson(ParticipantMetadata, true)),
+                "Participant's chosen mug, role -> mug -> slot assignment, assignment seed, restore flag, build version, and per-trial traceability (planned_trial_id, outcome, valid).");
+        }
+        long m_PidNumber;
+        public IReadOnlyList<IndividualMeasurement> Individual => m_Individual;
+        public List<SummaryMeasurement> Summary() => SummaryMeasurement.ComputeAll(m_Individual);
+        public string WorkbookFileName => $"{m_ParticipantId}_Task1_PickAndPlace_Data_Workbook.xlsx";
+        public string LastWorkbookError { get; private set; } = "";
+
         public float idleFlushInterval_s = 2f;
         public bool Active => m_Writer != null;
         public bool Failed => m_Writer != null && m_Writer.Failed;
@@ -66,6 +117,12 @@ namespace XRStudy.Task1
             m_ConditionOrder = conditionOrder; m_MugOrder = mugOrder;
             m_NextEventId = 0;
             m_LastFlush = Time.unscaledTime;
+            m_Individual.Clear();
+            m_PidNumber = ScheduleGenerator.ParticipantNumber(participantId);
+            m_UserOwnedMug = "";   // set when the participant has chosen their mug (SetParticipantMetadata)
+            m_Writer.OpenExtraCsv(AgentEventFile, "Agent reactions to the participant picking up the agent's mug (one row per reaction; session clock, s).", Csv.Row(AgentEventHeader));
+            ParticipantMetadata = null;
+            WriteSummaryCsv();
         }
 
         public void LogEvent(StudyEvent e)
@@ -93,9 +150,14 @@ namespace XRStudy.Task1
             var m = m_Writer.Manifest;
             if (!r.planned.training)
             {
+                var row = IndividualMeasurement.From(r, m_PidNumber, m_Individual.Count + 1, m_Hand, m_UserOwnedMug);
+                m_Individual.Add(row);
+                m_Writer.Append(SessionWriter.IndividualFile, row.ToCsv());
+                ParticipantMetadata?.trials.Add(new TrialTrace { trials_num = row.trials_num, planned_trial_id = row.plannedTrialId, outcome = row.outcome, valid = row.valid });
+                WriteParticipantMetadata();
+                WriteSummaryCsv();
                 m.attempts++;
                 if (r.Valid) m.validTrials++; else m.invalidAttempts++;
-                if (r.attemptNumber > 1) m.replacementAttempts++;
             }
             return Flush(true);
         }
@@ -105,6 +167,9 @@ namespace XRStudy.Task1
             m_Writer?.Append(SessionWriter.RecallFile, Csv.Row(m_SessionId, m_ParticipantId, Csv.I(attempt), mugLabel, trueOwner.ToString(),
                 answered.ToString(), Csv.B(trueOwner == answered), Csv.T(MonotonicClock.Now)));
         }
+
+        public bool WriteFileReplace(string name, string text, string description) =>
+            m_Writer != null && m_Writer.WriteFileReplace(name, new System.Text.UTF8Encoding(false).GetBytes(text), description) || ReportIfFailed();
 
         public bool WriteJsonOnce(string name, string json, string description) => m_Writer != null && m_Writer.WriteJsonOnce(name, json, description) || ReportIfFailed();
 
@@ -123,9 +188,44 @@ namespace XRStudy.Task1
             return false;
         }
 
+        void WriteSummaryCsv()
+        {
+            m_Writer?.WriteFileReplace(SessionWriter.SummaryFile, new System.Text.UTF8Encoding(false).GetBytes(SummaryMeasurement.ToCsv(Summary())),
+                "Data workbook 'Summary': one row per agent condition (same rules as the workbook's Summary formulas).");
+        }
+
+        /// <summary>
+        /// Writes the team's data workbook filled with this session's experimental trials (formulas kept, results
+        /// cached). Called at block ends and when the session closes; never inside a trial. Failure is logged and
+        /// does not stop the session (the CSV exports hold the same data).
+        /// </summary>
+        public bool WriteWorkbook()
+        {
+            if (m_Writer == null) return false;
+            try
+            {
+                var template = Resources.Load<TextAsset>(WorkbookTemplateResource);
+                if (!template) throw new System.IO.FileNotFoundException("Workbook template missing from Resources: " + WorkbookTemplateResource);
+                var bytes = XlsxWorkbookFiller.Fill(template.bytes, m_Individual);
+                Resources.UnloadAsset(template);
+                bool ok = m_Writer.WriteFileReplace(WorkbookFileName, bytes,
+                    "Team data workbook (Task1_PickAndPlace_Data_Workbook_v2) filled with this session's experimental trials; Summary formulas live.");
+                LogSessionEvent("WorkbookWritten", $"{m_Individual.Count} rows");
+                return ok && Flush(true);
+            }
+            catch (Exception e)
+            {
+                LastWorkbookError = e.Message;
+                Debug.LogWarning("[Task1] Could not write the data workbook: " + e);
+                LogSessionEvent("WorkbookFailed", e.Message);
+                return false;
+            }
+        }
+
         public void Close(string status)
         {
             if (m_Writer == null) return;
+            WriteWorkbook();
             m_Writer.Close(status);
             m_Writer = null;
         }

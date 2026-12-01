@@ -40,6 +40,9 @@ namespace XRStudy.Task1.Tests
             var c = ScriptableObject.CreateInstance<ProtocolConfig>();
             c.agentAbsentLayout = Layout1();
             c.agentPresentLayout = Layout1(true, "Layout2_AgentPresent");
+            // The study runs without time limits (0); the timeout tests use the optional limits.
+            c.cueToContactTimeout_s = 5f;
+            c.grabToPlacementTimeout_s = 10f;
             return c;
         }
 

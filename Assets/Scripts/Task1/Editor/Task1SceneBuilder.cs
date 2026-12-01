@@ -58,6 +58,7 @@ namespace XRStudy.Task1.Editor
             var cfg = LoadOrCreateConfig(layouts[0], layouts[1]);
             CreateMaterials();
             var mugPrefab = BuildMugPrefab();
+            MugModelSetup.Setup(cfg);   // VR-Affordance mug models as the mugs' look (same matched prefab underneath)
             // Virtual humans from the team's virtual-humans project (materials, seated animator, prefabs).
             if (!AssetDatabase.LoadAssetAtPath<GameObject>(VirtualHumanSetup.MalePrefab) || !AssetDatabase.LoadAssetAtPath<GameObject>(VirtualHumanSetup.FemalePrefab))
                 VirtualHumanSetup.Setup();
@@ -129,6 +130,7 @@ namespace XRStudy.Task1.Editor
             surface.sharedMaterial = MugPhysics();
             occluder.Configure(occluderBox.transform, surface);
             var pad = BuildPad(tableGO.transform);
+            var cueDisplay = BuildCueDisplay(tableGO.transform);
             var feedbackGO = new GameObject("Feedback Audio");
             feedbackGO.AddComponent<AudioSource>();
             var feedback = feedbackGO.AddComponent<FeedbackPlayer>();
@@ -176,9 +178,11 @@ namespace XRStudy.Task1.Editor
             layoutCtl.Configure(table, mugs, rest, agent, instruction.transform, experimenter.transform, layouts[0]);
             layoutCtl.SetOccluder(occluder, cfg.realTableWidth_m, cfg.realTableDepth_m);
             layoutCtl.SetPad(pad);
+            layoutCtl.SetCueDisplay(cueDisplay);
             var trials = studyGO.AddComponent<TrialManager>();
             trials.Configure(layoutCtl, effectors, contacts, feedback, instruction, logger);
             trials.ConfigureInteraction(interactionManager);
+            trials.ConfigureCue(cueDisplay);
             var flow = studyGO.AddComponent<StudyFlowController>();
             flow.Configure(cfg, trials, logger, layoutCtl, table, detector, effectors, agent, instruction, cam.transform, left, right);
             flow.ConfigureFeedback(contacts, feedback);
@@ -349,6 +353,28 @@ namespace XRStudy.Task1.Editor
             var pad = go.AddComponent<PlacementPad>();
             pad.Configure(visual, fill.GetComponent<Renderer>());
             return pad;
+        }
+
+        /// <summary>Cue command label above the mugs ("Pick up your mug"): white text on a dark translucent strip.</summary>
+        static CueDisplay BuildCueDisplay(Transform parent)
+        {
+            var go = new GameObject("Cue Command");
+            go.transform.SetParent(parent, false);
+            var backing = Prim(PrimitiveType.Quad, "Backing", go.transform, new Vector3(0, 0, 0.002f), new Vector3(0.5f, 0.075f, 1f), "CueBacking");
+            var textGO = new GameObject("Text");
+            textGO.transform.SetParent(go.transform, false);
+            var t = textGO.AddComponent<TextMeshPro>();
+            t.text = "Pick up your mug";
+            t.fontSize = 0.42f;
+            t.fontStyle = FontStyles.Bold;
+            t.alignment = TextAlignmentOptions.Center;
+            t.color = Color.white;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.rectTransform.sizeDelta = new Vector2(0.5f, 0.075f);
+            var cue = go.AddComponent<CueDisplay>();
+            cue.Configure(t, backing.GetComponent<Renderer>());
+            cue.Hide();
+            return cue;
         }
 
         static HandRestMarker BuildHandRest(Transform parent)
@@ -526,6 +552,7 @@ namespace XRStudy.Task1.Editor
             Mat("Occluder", Shader.Find("XRStudy/Task1 Depth Occluder") ?? unlit, Color.black);
             MakeTransparent(Mat("PadFill", unlit, new Color(1f, 1f, 1f, 0.25f)));
             Mat("PadBorder", unlit, new Color(0.95f, 0.95f, 0.95f));
+            MakeTransparent(Mat("CueBacking", unlit, new Color(0.05f, 0.06f, 0.08f, 0.8f)));
             AssetDatabase.SaveAssets();
         }
 

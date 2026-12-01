@@ -36,6 +36,9 @@ namespace XRStudy.Task1.Tests
             m_Sink = new Sink();
             m_M = new TrialStateMachine(m_Cfg, m_Sink, new StudyRng(1), () => ++m_Id);
             m_Trial = ScheduleGenerator.Generate(m_Cfg, 5, "S", "P4", ConditionOrderMode.Auto, MugOrderMode.Auto, 12).blocks[0].trials[0];
+            // Low-level timing tests (rest, foreperiod, onset, first contact) run on the contact-only path of the state
+            // machine; the study itself only schedules pick & place trials (covered in PickPlaceTests).
+            m_Trial.task = StudyTask.Touch;
             m_T = 100.0; m_Frame = 1000; m_Dist = 0.01f; m_Height = 0.03f; m_Tracked = true;
             m_M.Begin(m_Trial, "att1", m_T, m_Frame);
         }
@@ -201,7 +204,7 @@ namespace XRStudy.Task1.Tests
             Assert.AreEqual(1, m_Sink.events.Count(e => e.type == "DuplicateIgnored"));
         }
 
-        [Test] // Hand-tracking loss mid-trial invalidates the attempt (repeated later by TrialManager)
+        [Test] // Hand-tracking loss mid-trial invalidates the attempt (logged invalid; not repeated)
         public void TrackingLossInvalidatesAndPauses()
         {
             ReachCue(); LeaveRest();

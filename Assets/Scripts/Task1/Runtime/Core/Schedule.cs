@@ -62,16 +62,6 @@ namespace XRStudy.Task1
         public Owner targetOwner;
         public int targetSlot;
         public string targetSlotName;
-        public int attemptNumber = 1;
-        public string replacesAttemptId = "";
-
-        public PlannedTrial CloneAsRepeat(string originalAttemptId, int nextAttemptNumber)
-        {
-            var c = (PlannedTrial)MemberwiseClone();
-            c.attemptNumber = nextAttemptNumber;
-            c.replacesAttemptId = originalAttemptId;
-            return c;
-        }
     }
 
     [Serializable]
@@ -90,7 +80,7 @@ namespace XRStudy.Task1
     {
         public string scheduleId;
         public string participantId;
-        public StudyTask task;
+        public StudyTask task = StudyTask.PickPlace;
         public long seed;
         public string generatorVersion = ScheduleGenerator.Version;
         public string conditionOrder;        // "AbsentFirst" | "PresentFirst"
@@ -103,10 +93,8 @@ namespace XRStudy.Task1
         public List<ScheduledBlock> blocks = new List<ScheduledBlock>();      // experimental blocks in run order
         /// <summary>Everything in run order: each task's practice block followed by its experimental blocks.</summary>
         public List<ScheduledBlock> sequence = new List<ScheduledBlock>();
-        public string taskSelection = "Touch";
         public string conditionSelection = "Both";
-        public string taskOrder = "Touch";                                   // e.g. "Touch>PickPlace"
-        public string taskOrderSource = "";
+        public int counterbalanceRow;                                        // 1..12 (participant number cycles through the table)
 
         public string ToCsv()
         {
@@ -137,7 +125,7 @@ namespace XRStudy.Task1
     /// </summary>
     public static class ScheduleGenerator
     {
-        public const string Version = "2.0.0";
+        public const string Version = "3.0.0";
 
         /// <summary>Stable number from a participant ID: its digits if it has any, else an FNV-1a hash.</summary>
         public static long ParticipantNumber(string participantId)
@@ -153,38 +141,46 @@ namespace XRStudy.Task1
             }
         }
 
-        /// <summary>Even participant numbers start agent-absent, odd ones agent-present.</summary>
-        public static PresenceCondition AutoFirstCondition(string participantId) =>
-            ParticipantNumber(participantId) % 2 == 0 ? PresenceCondition.AgentAbsent : PresenceCondition.AgentPresent;
-
-        /// <summary>Cycles through all six left-to-right orders every 12 consecutive participant numbers.</summary>
-        public static int AutoMugOrder(string participantId) => (int)((ParticipantNumber(participantId) / 2) % 6);
-
-        /// <summary>Single task, both agent conditions (kept for existing callers and tests).</summary>
-        public static StudySchedule Generate(ProtocolConfig cfg, long seed, string sessionId, string participantId,
-            ConditionOrderMode orderMode, MugOrderMode mugOrderMode, int trialsPerBlock, StudyTask task = StudyTask.Touch) =>
-            Generate(cfg, seed, sessionId, participantId, orderMode, mugOrderMode, trialsPerBlock,
-                task == StudyTask.PickPlace ? TaskSelection.PickPlace : TaskSelection.Touch, ConditionSelection.Both);
-
-        /// <summary>Touch first for participant numbers 0-11, 24-35, …; pick & place first for 12-23, … (crossed with the
-        /// condition and mug-order counterbalancing, which cycle every 2 and 12 numbers).</summary>
-        public static bool AutoTouchFirst(string participantId) => (ParticipantNumber(participantId) / 12) % 2 == 0;
+        /// <summary>Rows in the between-participant counterbalancing table: 2 Alex orders x 6 left-to-right mug orders.</summary>
+        public const int CounterbalanceRows = 12;
 
         /// <summary>
-        /// Session plan: for each selected task (order counterbalanced when both) a practice block, then one block per
-        /// selected agent condition (order counterbalanced when both). Ownership is balanced within every block.
+        /// 0-based counterbalancing row: P1 -> row 0, P2 -> row 1, ... P12 -> row 11, P13 -> row 0 again.
+        /// Participant numbers are 1-based, so P1 is the first row (P0 is treated like P12).
         /// </summary>
-        public static StudySchedule Generate(ProtocolConfig cfg, long seed, string sessionId, string participantId,
-            ConditionOrderMode orderMode, MugOrderMode mugOrderMode, int trialsPerBlock, TaskSelection tasks, ConditionSelection conditions)
+        public static int CounterbalanceRow(string participantId)
         {
-            var s = GenerateCore(cfg, seed, sessionId, participantId, orderMode, mugOrderMode, trialsPerBlock, tasks, conditions);
-            return s;
+            long n = ParticipantNumber(participantId);
+            return (int)(((n - 1) % CounterbalanceRows + CounterbalanceRows) % CounterbalanceRows);
         }
 
+        /// <summary>Alex order alternates every participant (P1 without Alex first, P2 with Alex first, ...).</summary>
+        public static PresenceCondition AutoFirstCondition(string participantId) =>
+            CounterbalanceRow(participantId) % 2 == 0 ? PresenceCondition.AgentAbsent : PresenceCondition.AgentPresent;
+
+        /// <summary>
+        /// Left-to-right mug order changes every 2 participants (one with each Alex order), so every 12 consecutive
+        /// participants cross all six mug orders with both Alex orders exactly once.
+        /// </summary>
+        public static int AutoMugOrder(string participantId) => (CounterbalanceRow(participantId) / 2) % 6;
+
+        /// <summary>Both agent conditions (kept for existing callers and tests; the task is always pick & place).</summary>
+        public static StudySchedule Generate(ProtocolConfig cfg, long seed, string sessionId, string participantId,
+            ConditionOrderMode orderMode, MugOrderMode mugOrderMode, int trialsPerBlock) =>
+            Generate(cfg, seed, sessionId, participantId, orderMode, mugOrderMode, trialsPerBlock, ConditionSelection.Both);
+
+        /// <summary>
+        /// Session plan: a pick & place practice block, then one block per selected agent condition (order
+        /// counterbalanced when both). Ownership is balanced within every block.
+        /// </summary>
+        public static StudySchedule Generate(ProtocolConfig cfg, long seed, string sessionId, string participantId,
+            ConditionOrderMode orderMode, MugOrderMode mugOrderMode, int trialsPerBlock, ConditionSelection conditions) =>
+            GenerateCore(cfg, seed, sessionId, participantId, orderMode, mugOrderMode, trialsPerBlock, conditions);
+
         static StudySchedule GenerateCore(ProtocolConfig cfg, long seed, string sessionId, string participantId,
-            ConditionOrderMode orderMode, MugOrderMode mugOrderMode, int trialsPerBlock, TaskSelection tasks, ConditionSelection conditions)
+            ConditionOrderMode orderMode, MugOrderMode mugOrderMode, int trialsPerBlock, ConditionSelection conditions)
         {
-            StudyTask task = tasks == TaskSelection.PickPlace ? StudyTask.PickPlace : StudyTask.Touch;
+            const StudyTask task = StudyTask.PickPlace;
             if (seed == 0) throw new ArgumentException("Seed must be non-zero.");
             var rng = new StudyRng(seed);
 
@@ -212,40 +208,42 @@ namespace XRStudy.Task1
                 mugOrderIndex = firstLayout ? firstLayout.EffectiveOrder(mugOrder) : 0,
                 mugOrderSource = mugOrderMode == MugOrderMode.Auto ? "Auto(participant id)" : "Fixed",
                 trialsPerBlock = perBlock,
+                counterbalanceRow = CounterbalanceRow(participantId) + 1,
             };
             s.mugOrderLabel = firstLayout ? firstLayout.OrderLabel(mugOrder, o => cfg.Visual(o).label) : "";
 
             if (conditions != ConditionSelection.Both) s.conditionOrder = first == PresenceCondition.AgentAbsent ? "AbsentOnly" : "PresentOnly";
             var presences = conditions == ConditionSelection.Both ? new[] { first, second } : new[] { first };
 
-            StudyTask[] taskList = tasks switch
-            {
-                TaskSelection.PickPlace => new[] { StudyTask.PickPlace },
-                TaskSelection.Both => AutoTouchFirst(participantId) ? new[] { StudyTask.Touch, StudyTask.PickPlace } : new[] { StudyTask.PickPlace, StudyTask.Touch },
-                _ => new[] { StudyTask.Touch },
-            };
-            s.taskSelection = tasks.ToString();
             s.conditionSelection = conditions.ToString();
-            s.taskOrder = string.Join(">", taskList);
-            s.taskOrderSource = tasks == TaskSelection.Both ? "Auto(participant id)" : "Single task";
 
-            bool prefix = taskList.Length > 1;
-            int expIndex = 0;
-            foreach (var t in taskList)
+            // Practice (cube, ball, cylinder) always runs without the agent: the agent is first seen in the ownership
+            // introduction. Its trials are logged with agentPresent = 0.
+            var tr = MakeBlock(cfg, rng, "Training", 0, true, PresenceCondition.AgentAbsent, cfg.trainingTrials, mugOrder, task);
+            s.sequence.Add(tr);
+            s.training = tr;
+            for (int c = 0; c < presences.Length; c++)
             {
-                string pre = prefix ? (t == StudyTask.Touch ? "Touch-" : "PickPlace-") : "";
-                // Practice runs under the first block's condition so the first experimental block starts familiar.
-                var tr = MakeBlock(cfg, rng, pre + "Training", 0, true, first, cfg.trainingTrials, mugOrder, t);
-                s.sequence.Add(tr);
-                if (s.training == null) s.training = tr;
-                for (int c = 0; c < presences.Length; c++)
-                {
-                    var b = MakeBlock(cfg, rng, pre + "B" + (c + 1), ++expIndex, false, presences[c], perBlock, mugOrder, t);
-                    s.sequence.Add(b);
-                    s.blocks.Add(b);
-                }
+                var b = MakeBlock(cfg, rng, "B" + (c + 1), c + 1, false, presences[c], perBlock, mugOrder, task);
+                s.sequence.Add(b);
+                s.blocks.Add(b);
             }
             return s;
+        }
+
+        /// <summary>
+        /// After the participant's mug choice: points every experimental trial's target slot at the slot where the mug
+        /// with that role actually stands. Only the slot fields change; the target role sequence (the trial order drawn
+        /// from the seed) is untouched. Practice trials keep their provisional slots (practice happens before the choice).
+        /// </summary>
+        public static void ResolveTargetSlots(StudySchedule s, Func<Owner, int> slotOfRole, Func<int, string> slotName)
+        {
+            foreach (var b in s.blocks)
+                foreach (var t in b.trials)
+                {
+                    t.targetSlot = slotOfRole(t.targetOwner);
+                    t.targetSlotName = slotName(t.targetSlot);
+                }
         }
 
         public static StudyLayout LayoutFor(ProtocolConfig cfg, PresenceCondition p) =>

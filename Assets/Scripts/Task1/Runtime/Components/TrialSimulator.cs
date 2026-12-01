@@ -6,12 +6,16 @@ namespace XRStudy.Task1
     /// <summary>
     /// Debug mode: simulates a participant and experimenter so the whole flow runs without a headset.
     /// It fills in setup, calibrates the table in front of the camera, answers the ownership quiz, and drives a
-    /// virtual right hand that rests on the marker and reaches for the lit mug (sometimes the wrong one).
+    /// virtual right hand that rests on the marker and reaches for the cued mug (sometimes the wrong one).
     /// Off by default; enable "Simulate On Start" (Editor or a dev build) to use it. Data is logged normally.
     /// </summary>
     public class TrialSimulator : MonoBehaviour
     {
         [SerializeField] bool m_SimulateOnStart;
+        [Tooltip("Editor tests: the mug the simulated participant chooses (display name); empty = random.")]
+        public string chooseMugName = "";
+        [Tooltip("Editor tests: answer to the experimenter's 'Resume session?' prompt: \"resume\" or \"start-new\".")]
+        public string resumeChoice = "start-new";
         [SerializeField] StudyFlowController m_Flow;
         [SerializeField] TrialManager m_Trials;
         [SerializeField] LayoutController m_Layout;
@@ -22,7 +26,6 @@ namespace XRStudy.Task1
         [Header("Simulated participant")]
         [Range(0f, 1f)] public float accuracy = 0.9f;
         [Tooltip("Session plan the simulated experimenter selects on the setup screen.")]
-        public TaskSelection tasks = TaskSelection.Both;
         public ConditionSelection conditions = ConditionSelection.Both;
         public Vector2 reactionTime_s = new Vector2(0.25f, 0.40f);
         public float reachDuration_s = 0.35f;
@@ -81,17 +84,25 @@ namespace XRStudy.Task1
                 m_Flow.DebugCalibrate(new Vector3(head.x, 0.74f, head.z) + fwd * 0.3f, Quaternion.LookRotation(fwd).eulerAngles.y);
                 return;
             }
-            if (m_Flow.CurrentQuizAnswer.HasValue)
+#if UNITY_EDITOR
+            if (m_Flow.AwaitingMugChoice)
             {
-                m_Panel.Click(m_Flow.CurrentQuizAnswer.Value.ToString(), true);
+                m_Flow.DebugChooseMug(Random.Range(0, 3), chooseMugName);   // the named mug, or a random one
                 return;
             }
+            if (m_Flow.CurrentQuizAnswer.HasValue)
+            {
+                m_Flow.DebugQuizTouch(m_Flow.CurrentQuizAnswer.Value);   // touch the right mug
+                return;
+            }
+            if (m_Panel.Click(resumeChoice, true)) return;   // experimenter answer to "Resume session?"
+#endif
             if (m_Flow.Phase == StudyPhase.Setup && m_Panel.TitleText.StartsWith("Setup") && m_Panel.BodyText.Contains("P_"))
             {
                 m_Flow.DebugSetParticipant(Random.Range(1, 999).ToString());
-                m_Flow.DebugSetPlan(tasks, conditions);
+                m_Flow.DebugSetPlan(conditions);
             }
-            foreach (var id in new[] { "start", "next", "accept", "use-saved" })
+            foreach (var id in new[] { "start", "next", "room-override", "accept-unverified", "accept", "use-saved" })
                 if (m_Panel.Click(id, true)) return;
         }
 

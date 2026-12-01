@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
@@ -35,5 +36,28 @@ namespace XRStudy.Task1
         public static string I(int? v) => v.HasValue ? v.Value.ToString(k_Inv) : "";
         public static string L(long v) => v.ToString(k_Inv);
         public static string B(bool v) => v ? "1" : "0";
+
+        /// <summary>Splits one CSV line written by <see cref="Row"/> (quoted fields, doubled quotes).</summary>
+        public static List<string> Split(string line)
+        {
+            var result = new List<string>();
+            var sb = new StringBuilder();
+            bool q = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (q)
+                {
+                    if (c == '"' && i + 1 < line.Length && line[i + 1] == '"') { sb.Append('"'); i++; }
+                    else if (c == '"') q = false;
+                    else sb.Append(c);
+                }
+                else if (c == '"') q = true;
+                else if (c == ',') { result.Add(sb.ToString()); sb.Clear(); }
+                else sb.Append(c);
+            }
+            result.Add(sb.ToString());
+            return result;
+        }
     }
 }

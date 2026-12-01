@@ -122,6 +122,26 @@ namespace XRStudy.Task1
             return Pressed(hand == StudyHand.Left ? m_LeftControllerTracked : m_RightControllerTracked, false);
         }
 
+        /// <summary>
+        /// Index fingertip of a tracked hand (first contact point = XRHandJointID.IndexTip), else that controller's tip.
+        /// Used by the fingertip table calibration.
+        /// </summary>
+        public bool TryGetPointer(StudyHand hand, out Vector3 point, out bool isHand)
+        {
+            Refresh();
+            point = default; isHand = false;
+            Effector controller = null;
+            foreach (var e in m_Active)
+            {
+                if (e.hand != hand || e.contactPoints.Count == 0) continue;
+                if (!e.id.Contains("Controller")) { point = e.contactPoints[0]; isHand = true; return true; }
+                controller = e;
+            }
+            if (controller == null) return false;
+            point = controller.contactPoints[0];
+            return true;
+        }
+
         /// <summary>The response hand's effector (hand preferred, controller as fallback).</summary>
         public Effector ResponseEffector(StudyHand hand)
         {

@@ -10,7 +10,8 @@ namespace XRStudy.Task1
     /// <summary>
     /// Runs a block of planned trials through the <see cref="TrialStateMachine"/> (the sole owner of trial state,
     /// cue timing and outcomes). This component feeds it frames and contacts, shows instructions and feedback,
-    /// paces trials, recovers from tracking/focus loss and repeats invalid attempts at the end of the block.
+    /// paces trials and recovers from tracking/focus loss. Every planned trial runs exactly once; an invalid attempt
+    /// is logged with its outcome and the block moves on (no repeats).
     /// </summary>
     [DefaultExecutionOrder(100)]
     public class TrialManager : MonoBehaviour, ITrialSink
@@ -22,6 +23,7 @@ namespace XRStudy.Task1
         [SerializeField] StudyPanel m_Panel;
         [SerializeField] DataLogger m_Logger;
         [SerializeField] XRInteractionManager m_InteractionManager;
+        [SerializeField] CueDisplay m_CueDisplay;
 
         ProtocolConfig m_Cfg;
         TrialStateMachine m_Machine;
@@ -48,6 +50,15 @@ namespace XRStudy.Task1
         /// <summary>Set while another screen (recalibration) owns the panel during a pause.</summary>
         public bool SuppressPausePanel { get; set; }
         public event Action<TrialRecord> TrialCommitted;
+        /// <summary>
+        /// The participant's hand has rested on the oval and the foreperiod starts (the cue follows 0.8-1.5 s later).
+        /// Used only to restart the agent's fixed idle sequence, so it is the same in every trial.
+        /// </summary>
+        public event Action TrialReady;
+        /// <summary>Cue onset and trial end (any outcome); used only to time the agent's fixed response-window segment.</summary>
+        public event Action CueOnset, TrialEnded;
+        /// <summary>The trial's pick (first grab after the cue, which defines current_mug): mug, trial record, session time.</summary>
+        public event Action<StudyMug, TrialRecord, double> MugPicked;
 
         public void Configure(LayoutController layout, EffectorTracker effectors, ContactDetector contacts, FeedbackPlayer feedback,
             StudyPanel panel, DataLogger logger)
@@ -56,6 +67,7 @@ namespace XRStudy.Task1
         }
 
         public void ConfigureInteraction(XRInteractionManager manager) => m_InteractionManager = manager;
+        public void ConfigureCue(CueDisplay cue) => m_CueDisplay = cue;
 
         public void Initialize(ProtocolConfig frozenConfig, long seed)
         {
@@ -84,12 +96,30 @@ namespace XRStudy.Task1
         {
             m_Feedback?.Contact(EffectorIdFromInteractor(interactor));
             if (Running && m_Machine?.Current != null)
-                m_Machine.OnSelectEntered(mug.Owner, mug.Label, designated, interactor, key, MonotonicClock.Now, Time.frameCount);
+            {
+                double t = MonotonicClock.Now; int frame = Time.frameCount;
+                var rec = m_Machine.Current;
+                m_Machine.OnSelectEntered(mug.Owner, mug.Label, designated, interactor, key, t, frame);
+                // Listener-only notification of THE pick of this trial (the grab that set contactTime / current_mug).
+                // Raised after the state machine has recorded it; listeners cannot change anything it measured.
+                if (rec != null && rec.contactTime == t && rec.contactOwner == mug.Owner.ToString()) MugPicked?.Invoke(mug, rec, t);
+            }
             else m_Logger?.LogSessionEvent("GrabOutsideTrial", interactor, mug.Label);
         }
 
-        public void HandleSelectExited(StudyMug mug, bool designated, string interactor, bool canceled, long key)
+        Pose? m_ReleasePose;   // designated hand/controller interactor at the latest release in the current trial (world)
+
+        public void HandleSelectExited(StudyMug mug, bool designated, string interactor, bool canceled, long key, Transform interactorTransform = null)
         {
+            if (Running && m_Machine?.Current != null && designated && !canceled)
+            {
+                if (interactorTransform) m_ReleasePose = new Pose(interactorTransform.position, interactorTransform.rotation);
+                else
+                {
+                    var e = m_Effectors.ResponseEffector(m_Cfg.responseHand);   // debug simulator: no interactor transform
+                    if (e != null) m_ReleasePose = new Pose(e.restPoint, m_Layout.Table.TablePose.rotation);
+                }
+            }
             if (Running && m_Machine?.Current != null)
                 m_Machine.OnSelectExited(mug.Owner, mug.Label, designated, interactor, canceled, key, MonotonicClock.Now, Time.frameCount);
         }
@@ -169,23 +199,26 @@ namespace XRStudy.Task1
             m_BlockRecords.Clear();
             bool pickPlace = block.trials.Count > 0 && block.trials[0].task == StudyTask.PickPlace;
             if (pickPlace) SetFarCasting(false);
-            var queue = new List<PlannedTrial>(block.trials);
-            var repeats = new Dictionary<string, int>();
-            int planned = block.trials.Count;
+            // No mug glows or lights up during trials (practice or study) unless configured; the owner command is the cue.
+            m_Contacts.hoverEnabled = m_Cfg.hoverHighlight && (block.training ? m_Cfg.hoverHighlightInPractice : m_Cfg.hoverHighlightInStudyBlocks);
+            m_Logger.LogSessionEvent("HoverHighlight", (m_Contacts.hoverEnabled ? "on" : "off") + " (" + block.blockId + ")");
+            var queue = block.trials;
+            int planned = queue.Count;
 
             for (int i = 0; i < queue.Count && !Faulted; i++)
             {
                 var trial = queue[i];
                 BlockTrialIndex = i;
-                BlockTrialCount = queue.Count;
-                m_Progress = progress(Math.Min(i + 1, planned), planned) + (i >= planned ? "  (repeat)" : "");
+                BlockTrialCount = planned;
+                m_Progress = progress(i + 1, planned);
                 TrialRecord finished = null;
 
                 while (finished == null && !Faulted)
                 {
                     yield return Prepare(trial);
                     if (Faulted) break;
-                    m_Machine.Begin(trial, $"{trial.plannedTrialId}-a{trial.attemptNumber}", MonotonicClock.Now, Time.frameCount);
+                    m_ReleasePose = null;
+                    m_Machine.Begin(trial, trial.plannedTrialId, MonotonicClock.Now, Time.frameCount);
                     if (m_SkipAfterResume)
                     {
                         m_SkipAfterResume = false;
@@ -208,22 +241,12 @@ namespace XRStudy.Task1
 
                 yield return ShowFeedback(finished, block.training);
 
-                if (m_Cfg.repeatInvalidTrials && OutcomeInfo.IsInvalid(finished.outcome) &&
-                    finished.outcome != TrialOutcome.OperatorSkip && finished.outcome != TrialOutcome.OperatorAbort)
-                {
-                    repeats.TryGetValue(trial.plannedTrialId, out int used);
-                    if (used < m_Cfg.maxRepeatsPerPlannedTrial)
-                    {
-                        repeats[trial.plannedTrialId] = used + 1;
-                        queue.Add(trial.CloneAsRepeat(finished.attemptId, trial.attemptNumber + 1));
-                        m_Logger.LogSessionEvent("RepeatQueued", $"{trial.plannedTrialId} after {finished.outcome}");
-                    }
-                }
-
                 float t0 = Time.unscaledTime;
                 while (Time.unscaledTime - t0 < m_Cfg.interTrialInterval_s && !Faulted) yield return null;
             }
             SetAllCues(false);
+            if (m_CueDisplay) m_CueDisplay.Hide();
+            m_Contacts.hoverEnabled = m_Cfg.hoverHighlight;
             if (pickPlace)
             {
                 yield return WaitForSafeDeselection();
@@ -312,32 +335,33 @@ namespace XRStudy.Task1
             {
                 case TrialOutcome.Success when training:
                     m_Feedback.Correct();
-                    if (target) target.Flash(new Color(0.3f, 0.9f, 0.4f), hold);
+                    if (target && m_Cfg.HighlightTarget(true)) target.Flash(new Color(0.3f, 0.9f, 0.4f), hold);
                     m_Panel.Show(title, "Correct!", m_Progress);
                     break;
                 case TrialOutcome.WrongTarget when training:
                     m_Feedback.Incorrect();
-                    if (touched) touched.Flash(new Color(0.95f, 0.3f, 0.3f), hold);
-                    if (target) target.Flash(m_Cfg.cueColor, hold);
-                    m_Panel.Show(title, r.Task == StudyTask.PickPlace
-                        ? $"That was the {touched?.Label} mug.\nPick up the mug that lights up."
-                        : $"That was the {touched?.Label} mug.\nTouch the mug that lights up.", m_Progress);
+                    if (m_Cfg.HighlightTarget(true))
+                    {
+                        if (touched) touched.Flash(new Color(0.95f, 0.3f, 0.3f), hold);
+                        if (target) target.Flash(m_Cfg.cueColor, hold);
+                    }
+                    m_Panel.Show(title, $"That was the {Describe(touched, r.planned)}.\nThe instruction was: {m_Cfg.CueCommand(r.planned)}.", m_Progress);
                     break;
                 case TrialOutcome.ReleaseOutsidePad:
                 case TrialOutcome.PlacementLeftPad:
                     m_Feedback.Incorrect();
-                    m_Panel.Show(title, "Put the mug down inside the white square, standing upright.", m_Progress);
+                    m_Panel.Show(title, $"Put the {Thing(r.planned)} down inside the white square, standing upright.", m_Progress);
                     hold = Mathf.Max(hold, 1.6f);
                     break;
                 case TrialOutcome.PlacementUnstableTimeout:
                 case TrialOutcome.OutOfBoundsDrop:
                     m_Feedback.Incorrect();
-                    m_Panel.Show(title, "Set the mug down gently and let go once it stands still on the square.", m_Progress);
+                    m_Panel.Show(title, $"Set the {Thing(r.planned)} down gently and let go once it stands still on the square.", m_Progress);
                     hold = Mathf.Max(hold, 1.6f);
                     break;
                 case TrialOutcome.TimeoutBeforeGrab:
                 case TrialOutcome.TimeoutBeforePlacement:
-                    m_Panel.Show(title, "Time is up. When a mug lights up, pick it up and put it on the square as quickly as you can.", m_Progress);
+                    m_Panel.Show(title, $"Time is up. When you see {CueWord}, pick up that {Thing(r.planned)} and put it on the square as quickly as you can.", m_Progress);
                     hold = Mathf.Max(hold, 1.6f);
                     break;
                 case TrialOutcome.NonDesignatedSelection:
@@ -353,18 +377,18 @@ namespace XRStudy.Task1
                 case TrialOutcome.PrematureDeparture:
                 case TrialOutcome.PrematureContact:
                     m_Feedback.Incorrect();
-                    m_Panel.Show(title, "Too early. Keep your hand on the oval until a mug lights up.", m_Progress);
+                    m_Panel.Show(title, $"Too early. Keep your hand on the oval until you see {CueWord}.", m_Progress);
                     hold = Mathf.Max(hold, 1.6f);
                     break;
                 case TrialOutcome.TimeoutBeforeMovement:
                 case TrialOutcome.TimeoutBeforeContact:
-                    m_Panel.Show(title, "Time is up. When a mug lights up, touch it as quickly as you can.", m_Progress);
+                    m_Panel.Show(title, $"Time is up. When you see {CueWord}, pick up that {Thing(r.planned)} as quickly as you can.", m_Progress);
                     hold = Mathf.Max(hold, 1.6f);
                     break;
                 case TrialOutcome.TrackingLoss:
                 case TrialOutcome.FocusLoss:
                 case TrialOutcome.ResearcherPause:
-                    m_Panel.Show(title, "This trial will be repeated later.", m_Progress);
+                    m_Panel.Show(title, "Let's continue with the next one.", m_Progress);
                     hold = 1.2f;
                     break;
                 default:
@@ -374,6 +398,12 @@ namespace XRStudy.Task1
             float t0 = Time.unscaledTime;
             while (Time.unscaledTime - t0 < hold) yield return null;
         }
+
+        bool ShapesShown(PlannedTrial t) => t != null && t.training && m_Cfg.practiceWithShapes;
+        string Thing(PlannedTrial t) => ShapesShown(t) ? "object" : "mug";
+        string Describe(StudyMug m, PlannedTrial t) => ShapesShown(t)
+            ? (m ? m_Cfg.PracticeShapeFor(m.Owner).shapeName : "other object")
+            : m ? m.DisplayName : "other mug";
 
         static string TitleFor(PlannedTrial t) => t.training ? "Practice" : "Study";
 
@@ -434,17 +464,18 @@ namespace XRStudy.Task1
                     break;
                 case TrialState.Foreperiod:
                     m_Layout.HandRest.Show(HandRestMarker.Visual.Ready);
-                    m_Panel.Show(TitleFor(t), "Wait for a mug to light up.", m_Progress);
+                    m_Panel.Show(TitleFor(t), m_Cfg.cueStyle == CueStyle.OwnerCommand
+                        ? (t.training ? $"Keep your hand on the oval and wait for the instruction. Then pick up that {Thing(t)} and put it on the white square." : "Wait for the instruction.")
+                        : "Wait for a mug to light up.", m_Progress);
                     break;
                 case TrialState.AwaitMovement:
                 case TrialState.AwaitContact:
                 case TrialState.AwaitGrab:
                     m_Layout.HandRest.Show(HandRestMarker.Visual.Idle);
-                    m_Panel.Show(TitleFor(t), !t.training ? "" : t.task == StudyTask.PickPlace
-                        ? "Pick up the glowing mug and put it on the white square!" : "Touch the glowing mug!", m_Progress);
+                    m_Panel.Show(TitleFor(t), t.training ? $"Pick up the {Thing(t)} named in the instruction and put it on the white square." : "", m_Progress);
                     break;
                 case TrialState.AwaitPlacement:
-                    m_Panel.Show(TitleFor(t), t.training ? "Put it on the white square and let go." : "", m_Progress);
+                    m_Panel.Show(TitleFor(t), t.training ? "Now put it down inside the white square and let go." : "", m_Progress);
                     break;
                 case TrialState.ConfirmingPlacement:
                     m_Panel.Show(TitleFor(t), "", m_Progress);
@@ -454,23 +485,78 @@ namespace XRStudy.Task1
 
         // ---------------------------------------------------------------- ITrialSink
 
-        public void Emit(StudyEvent e) => m_Logger.LogEvent(e);
+        public void Emit(StudyEvent e)
+        {
+            m_Logger.LogEvent(e);
+            if (e.type == "State:Foreperiod") TrialReady?.Invoke();
+        }
 
+        /// <summary>
+        /// Cue onset/offset. OwnerCommand: the command ("Pick up your mug") appears above the mugs; the target also
+        /// lights up only where configured (practice by default). Highlight: the target lights up.
+        /// </summary>
         public void CueChanged(Owner target, bool on, double time, int frame)
         {
+            if (on) CueOnset?.Invoke();
+            var planned = m_Machine?.Current?.planned;
+            bool practice = planned != null && planned.training;
+            if (m_CueDisplay)
+            {
+                if (on && m_Cfg.cueStyle == CueStyle.OwnerCommand) m_CueDisplay.Show(planned != null ? m_Cfg.CueCommand(planned) : m_Cfg.CueCommand(target), m_Cfg.cueSecondLine);
+                else m_CueDisplay.Hide();
+            }
             var mug = m_Layout.MugFor(target);
-            if (mug) mug.SetCue(on, m_Cfg.cueColor, m_Cfg.cueIntensity);
+            if (mug) mug.SetCue(on && m_Cfg.HighlightTarget(practice), m_Cfg.cueColor, m_Cfg.cueIntensity);
         }
+
+        /// <summary>Participant wording for the cue, e.g. "the named mug" or "the mug that lights up".</summary>
+        string CueWord => m_Cfg.cueStyle == CueStyle.OwnerCommand ? "the instruction" : "a mug light up";
 
         public void TrialFinished(TrialRecord record)
         {
+            CaptureWorkbookPoses(record);
             m_BlockRecords.Add(record);
+            TrialEnded?.Invoke();
             // Tracking loss is detected inside the state machine; remember it so the pause resumes automatically.
             if (record.outcome == TrialOutcome.TrackingLoss && !m_PauseReason.HasValue) m_PauseReason = FaultReason.TrackingLoss;
             // The outcome is fixed before this commit, so the flush never falls inside a timed response.
             if (!m_Logger.CommitTrial(record)) RequestPause(FaultReason.LoggingFailure, m_Logger.LastError);
             TrialCommitted?.Invoke(record);
         }
+
+        /// <summary>
+        /// Data workbook poses in table coordinates, taken as the trial ends (= placement confirmation on success, so
+        /// the mug has settled): the grabbed mug once it was put down, the placement square, and the grabbing
+        /// hand/controller at release. Blank when there was no release (e.g. a wrong grab ends the trial).
+        /// </summary>
+        void CaptureWorkbookPoses(TrialRecord r)
+        {
+            var table = m_Layout.Table.TablePose;
+            var inv = Quaternion.Inverse(table.rotation);
+            Vector3 P(Vector3 world) => inv * (world - table.position);
+            Vector3 R(Quaternion world) { var e = (inv * world).eulerAngles; return new Vector3(Wrap(e.x), Wrap(e.y), Wrap(e.z)); }
+            if (m_ReleasePose.HasValue)
+            {
+                r.hasReleasePose = true;
+                r.releaseInteractorPos = P(m_ReleasePose.Value.position);
+                r.releaseInteractorEuler = R(m_ReleasePose.Value.rotation);
+            }
+            // Only a mug that was actually put down has a placement (a wrong grab ends the trial in the hand).
+            if (r.GrabbedAfterCue && r.releaseTime.HasValue && Enum.TryParse(r.contactOwner, out Owner o) && m_Layout.MugFor(o) is StudyMug mug && mug)
+            {
+                r.hasMugPose = true;
+                r.mugPos = P(mug.transform.position);
+                r.mugEuler = R(mug.transform.rotation);
+            }
+            if (m_Layout.Pad)
+            {
+                r.hasPadPose = true;
+                r.padPos = P(m_Layout.Pad.transform.position);
+                r.padEuler = R(m_Layout.Pad.transform.rotation);
+            }
+        }
+
+        static float Wrap(float deg) { deg %= 360f; if (deg > 180f) deg -= 360f; if (deg <= -180f) deg += 360f; return deg; }
 
         void SetAllCues(bool on)
         {

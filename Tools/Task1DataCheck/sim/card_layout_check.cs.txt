@@ -1,0 +1,95 @@
+// Unity Editor (Play mode) script (copy to .cs; `unity command script eval --file`): for table heights 0.60/0.70/0.80 m,
+// depths 0.40/0.65/0.90 m and seated eye heights 0.95/1.10/1.30 m (+-5 cm head shifts), checks that the instruction
+// cards (header + cue) do not overlap Alex, the mugs, the square or each other on screen, stay within 30 deg above the
+// gaze toward the task area and within 50 deg to the side (inside the Quest 3 view, about +-55 deg), and are placed identically in both agent conditions.
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using XRStudy.Task1;
+var flow = Object.FindFirstObjectByType<StudyFlowController>();
+var sim = Object.FindFirstObjectByType<TrialSimulator>();
+var layout = Object.FindFirstObjectByType<LayoutController>();
+var table = Object.FindFirstObjectByType<TableCalibration>();
+var agent = Object.FindFirstObjectByType<AgentPresenceController>(FindObjectsInactive.Include);
+var cue = Object.FindFirstObjectByType<CueDisplay>(FindObjectsInactive.Include);
+var cfg = Resources.FindObjectsOfTypeAll<ProtocolConfig>().First(c => c.agentPresentLayout);
+void Log(string s) => Debug.Log("[Cards] " + s);
+IEnumerator Run()
+{
+    yield return new WaitForSecondsRealtime(0.5f);
+    if (sim) sim.enabled = false; flow.StopAllCoroutines(); flow.enabled = false;
+    var camC = Camera.main; var cam = camC.transform;
+    foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m.GetType().Name.Contains("TrackedPoseDriver")) m.enabled = false;
+    var header = GameObject.Find("Instruction Panel"); var panel = header.GetComponentInChildren<StudyPanel>(true);
+    var mesh = new Mesh(); int fails = 0, checks = 0; float worstTop = -99f, worstSide = 0f, minScale = 9f;
+    Vector3[] Corners(Bounds b) => new[] { b.min, b.max, new Vector3(b.min.x, b.min.y, b.max.z), new Vector3(b.min.x, b.max.y, b.min.z), new Vector3(b.max.x, b.min.y, b.min.z), new Vector3(b.min.x, b.max.y, b.max.z), new Vector3(b.max.x, b.min.y, b.max.z), new Vector3(b.max.x, b.max.y, b.min.z) };
+    foreach (float th in new[] { 0.60f, 0.70f, 0.80f })
+    foreach (float depth in new[] { 0.40f, 0.65f, 0.90f })
+    foreach (float eyeH in new[] { 0.95f, 1.10f, 1.30f })
+    {
+        table.Apply(new TableCalibrationData { position = new Vector3(0f, th, 0f), method = "Debug", depth_m = depth }, false);
+        agent.SetAvatar(cfg.agentAvatar);
+        layout.Apply(cfg.agentAbsentLayout, 0);
+        layout.Apply(cfg.agentPresentLayout, 0); agent.SetPresent(true);
+        yield return new WaitForSeconds(1.5f);
+        layout.MeasureAgentBounds();
+        var tp = table.TablePose;
+        Vector3 eye = tp.position + tp.rotation * new Vector3(0f, eyeH - th, -0.37f);
+        layout.SetParticipantEye(eye);
+        var hP = layout.HeaderCardPose; var cP = layout.CueCardPose;
+        layout.Apply(cfg.agentAbsentLayout, 0);
+        bool same = Vector3.Distance(hP.position, layout.HeaderCardPose.position) < 1e-4f && Vector3.Distance(cP.position, layout.CueCardPose.position) < 1e-4f && Quaternion.Angle(cP.rotation, layout.CueCardPose.rotation) < 0.01f;
+        layout.Apply(cfg.agentPresentLayout, 0); agent.SetPresent(true);
+        yield return new WaitForSeconds(0.5f);
+        panel.Show("Study", "", "Block 1 of 2  ·  Trial 7 of 12");
+        cue.Show("Pick up Alex's mug", "and put it on the white square");
+        yield return null; yield return null;
+        minScale = Mathf.Min(minScale, layout.CardScale);
+        var backing = cue.GetComponentsInChildren<Renderer>(true).First(r => r.name == "Backing");
+        var bgRt = header.GetComponentsInChildren<RectTransform>().First(r => r.name == "Background");
+        var hc = new Vector3[4]; bgRt.GetWorldCorners(hc);
+        var bt = backing.transform; var cc = new[] { bt.TransformPoint(-0.5f, -0.5f, 0f), bt.TransformPoint(0.5f, -0.5f, 0f), bt.TransformPoint(0.5f, 0.5f, 0f), bt.TransformPoint(-0.5f, 0.5f, 0f) };
+        var smrs = agent.AgentRoot.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.enabled).ToArray();
+        var alexPts = new List<Vector3>(); foreach (var r in smrs) { r.BakeMesh(mesh, true); var mm = r.transform.localToWorldMatrix; var v = mesh.vertices; for (int i = 0; i < v.Length; i += 3) alexPts.Add(mm.MultiplyPoint3x4(v[i])); }
+        var objB = layout.Mugs.SelectMany(mg => mg.GetComponentsInChildren<Renderer>().Where(r => r.enabled).Select(r => r.bounds)).ToList();
+        objB.AddRange(layout.Pad.GetComponentsInChildren<Renderer>().Where(r => r.enabled).Select(r => r.bounds));
+        Vector3 gazePt = tp.position + tp.rotation * new Vector3(0f, 0f, 0.25f);
+        foreach (var off in new[] { Vector3.zero, new Vector3(0.05f, 0, 0), new Vector3(-0.05f, 0, 0), new Vector3(0, 0.05f, 0), new Vector3(0, -0.05f, 0) })
+        {
+            cam.position = eye + tp.rotation * off; cam.rotation = Quaternion.LookRotation(gazePt - cam.position);
+            yield return null;
+            List<Vector2> P(IEnumerable<Vector3> pts) => pts.Select(p => (Vector2)camC.WorldToScreenPoint(p)).ToList();
+            bool PolyOverlap(List<Vector2> a, List<Vector2> b)
+            {
+                foreach (var poly in new[] { a, b })
+                    for (int i = 0; i < poly.Count; i++)
+                    {
+                        var e = poly[(i + 1) % poly.Count] - poly[i]; var n = new Vector2(-e.y, e.x);
+                        float aMin = a.Min(p => Vector2.Dot(p, n)), aMax = a.Max(p => Vector2.Dot(p, n)), bMin = b.Min(p => Vector2.Dot(p, n)), bMax = b.Max(p => Vector2.Dot(p, n));
+                        if (aMax <= bMin + 0.5f || bMax <= aMin + 0.5f) return false;
+                    }
+                return true;
+            }
+            bool Inside(List<Vector2> poly, Vector2 q) { bool sgn = false, first = true; for (int i = 0; i < poly.Count; i++) { var a = poly[i]; var b = poly[(i + 1) % poly.Count]; float c = (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x); if (first) { sgn = c > 0; first = false; } else if ((c > 0) != sgn) return false; } return true; }
+            List<Vector2> Hull(Bounds bb) { var r = R(Corners(bb)); return new List<Vector2> { new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax) }; }
+            Rect R(IEnumerable<Vector3> pts) { var s = pts.Select(p => camC.WorldToScreenPoint(p)).ToList(); return Rect.MinMaxRect(s.Min(p => p.x), s.Min(p => p.y), s.Max(p => p.x), s.Max(p => p.y)); }
+            var hp = P(hc); var cp = P(cc);
+            int alexIn = alexPts.Count(p => { var sp = camC.WorldToScreenPoint(p); return sp.z > 0 && (Inside(hp, sp) || Inside(cp, sp)); });
+            bool objOv = objB.Any(b => { var h = Hull(b); return PolyOverlap(h, hp) || PolyOverlap(h, cp); });
+            bool cardsOv = PolyOverlap(hp, cp);
+            // Angles from the eye relative to the gaze toward the task area
+            Vector3 g = (gazePt - cam.position).normalized; float gEl = Mathf.Asin(g.y) * Mathf.Rad2Deg; float gAz = Mathf.Atan2(g.x, g.z) * Mathf.Rad2Deg;
+            float topAbove = -99f, side = 0f;
+            foreach (var p in hc.Concat(cc)) { var d = (p - cam.position).normalized; topAbove = Mathf.Max(topAbove, Mathf.Asin(d.y) * Mathf.Rad2Deg - gEl); side = Mathf.Max(side, Mathf.Abs(Mathf.DeltaAngle(gAz, Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg))); }
+            worstTop = Mathf.Max(worstTop, topAbove); worstSide = Mathf.Max(worstSide, side);
+            bool ok = alexIn == 0 && !objOv && !cardsOv && topAbove <= 30f && side <= 50f && same;
+            checks++; if (!ok) { fails++; if (off == Vector3.zero) Log("  placement: " + layout.LastCardDebug); Log($"FAIL table {th:0.00} depth {depth:0.00} eye {eyeH:0.00} off {off}: alexPts {alexIn}, objects {objOv}, cards overlap {cardsOv}, top {topAbove:0.0} deg above gaze, side {side:0.0} deg, same both conditions {same}"); }
+        }
+        cue.Hide();
+    }
+    Log($"{checks} checks, {fails} failures; highest card point {worstTop:0.0} deg above the gaze, widest {worstSide:0.0} deg to the side; smallest card scale {minScale:0.00}");
+    Log("DONE");
+}
+layout.StartCoroutine(Run());
+return "ok";

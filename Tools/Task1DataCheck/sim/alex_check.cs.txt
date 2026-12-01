@@ -1,0 +1,88 @@
+// Unity Editor (Play mode) script for `unity command script eval --file`: checks Alex's pose, free behaviour and
+// response-window consistency. Logs lines starting with [AlexCheck].
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using XRStudy.Task1;
+var flow = Object.FindFirstObjectByType<StudyFlowController>();
+var sim = Object.FindFirstObjectByType<TrialSimulator>();
+var layout = Object.FindFirstObjectByType<LayoutController>();
+var table = Object.FindFirstObjectByType<TableCalibration>();
+var agent = Object.FindFirstObjectByType<AgentPresenceController>(FindObjectsInactive.Include);
+var cfg = Resources.FindObjectsOfTypeAll<ProtocolConfig>().First();
+void Log(string s) => Debug.Log("[AlexCheck] " + s);
+IEnumerator Run()
+{
+    yield return new WaitForSecondsRealtime(0.5f);
+    if (sim) sim.enabled = false; flow.StopAllCoroutines(); flow.enabled = false;
+    var cam = Camera.main.transform;
+    foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m.GetType().Name.Contains("TrackedPoseDriver")) m.enabled = false;
+    table.Apply(new TableCalibrationData { position = new Vector3(0f, 0.75f, 0f), method = "Debug", depth_m = 0.75f }, false);
+    agent.SetAvatar(cfg.agentAvatar); layout.Apply(cfg.agentPresentLayout, 0); agent.SetPresent(true); agent.SetParticipant(42);
+    cam.position = new Vector3(0f, 1.20f, -0.30f); cam.rotation = Quaternion.LookRotation(new Vector3(0f, 1.0f, 0.9f) - cam.position);
+    yield return new WaitForSeconds(3f);
+    var idle = Object.FindObjectsByType<AgentIdleBehaviour>(FindObjectsSortMode.None).First(a => a.isActiveAndEnabled);
+    var an = idle.GetComponent<Animator>();
+    var al = idle.GetComponent<SeatedAvatarAligner>();
+    Transform B(HumanBodyBones b) => an.GetBoneTransform(b);
+    float KneeAngle(HumanBodyBones up, HumanBodyBones lo, HumanBodyBones ft) => Vector3.Angle(B(up).position - B(lo).position, B(ft).position - B(lo).position);
+    Log($"pose: scale={al.LastScale:F3} hipsY={B(HumanBodyBones.Hips).position.y:F3} toes={B(HumanBodyBones.LeftToes).position.y:F3}/{B(HumanBodyBones.RightToes).position.y:F3} " +
+        $"ankles={B(HumanBodyBones.LeftFoot).position.y:F3}/{B(HumanBodyBones.RightFoot).position.y:F3} knees={KneeAngle(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot):F0}/{KneeAngle(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot):F0} deg " +
+        $"hands={B(HumanBodyBones.LeftHand).position.y:F3}/{B(HumanBodyBones.RightHand).position.y:F3} (table 0.750, handAbove {idle.handAboveTable_m}) expressionShapes={idle.ExpressionShapes} blinkShapes={idle.BlinkShapes}");
+
+    // Free behaviour for 60 s
+    var head = B(HumanBodyBones.Head);
+    Transform eye = null; foreach (var t in head.GetComponentsInChildren<Transform>()) if (t.name.EndsWith("L_Eye")) { eye = t; break; }
+    var mugs = layout.Mugs.Select(m => m.transform.position + Vector3.up * 0.05f).ToList();
+    mugs.Add(layout.Pad.transform.position); mugs.Add(layout.HandRest.transform.position);
+    var share = new Dictionary<string, float>(); int blinks = 0; float minMug = 999f;
+    System.Action<string> onEvt = e => { if (e == "blink") blinks++; };
+    idle.BehaviourEvent += onEvt;
+    var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+    var gazePointM = typeof(AgentIdleBehaviour).GetMethod("GazePoint", bf);
+    float t0 = Time.time;
+    while (Time.time - t0 < 120f)
+    {
+        string g = idle.CurrentGaze.ToString();
+        share[g] = (share.TryGetValue(g, out var v) ? v : 0f) + Time.deltaTime;
+        var look = (Vector3)gazePointM.Invoke(idle, null);   // the gaze TARGET (not the eye sweeping between targets)
+        foreach (var mp in mugs) minMug = Mathf.Min(minMug, Vector3.Angle(look - eye.position, mp - eye.position));
+        yield return null;
+    }
+    idle.BehaviourEvent -= onEvt;
+    Log("free 120 s: " + string.Join(", ", share.Select(kv => $"{kv.Key} {kv.Value / 120f:P0}")) + $"; blinks {blinks / 2f:F0}/min; closest gaze target to a mug/square/oval {minMug:F1} deg");
+
+    // Response window: 5 trials with different free time before and different foreperiods
+    var windowGazes = new HashSet<string>();
+    var runs = new List<List<(float t, Vector3 head, float blink, float chest)>>();
+    var blinkTimes = new List<List<float>>();
+    var chest = B(HumanBodyBones.Chest);
+    float[] freeBefore = { 1.0f, 3.7f, 2.2f, 5.1f, 0.4f }, fore = { 0.8f, 1.5f, 1.1f, 0.95f, 1.3f };
+    for (int k = 0; k < 5; k++)
+    {
+        yield return new WaitForSeconds(freeBefore[k]);
+        agent.RestartIdle();
+        yield return new WaitForSeconds(fore[k]);
+        agent.CueOnset();
+        var rec = new List<(float, Vector3, float, float)>(); var bt = new List<float>();
+        float cue = Time.time;
+        System.Action<string> b2 = e => { if (e == "blink") bt.Add(Time.time - cue); };
+        idle.BehaviourEvent += b2;
+        while (Time.time - cue < 6f) { windowGazes.Add(idle.CurrentGaze.ToString() + "/" + idle.CurrentMode); rec.Add((Time.time - cue, head.forward, idle.BlinkWeight, chest.localEulerAngles.x)); yield return null; }
+        idle.BehaviourEvent -= b2;
+        agent.TrialEnded();
+        runs.Add(rec); blinkTimes.Add(bt);
+    }
+    float maxHead = 0f, maxChest = 0f;
+    for (float tq = 0.05f; tq < 5.9f; tq += 0.1f)
+    {
+        var at = runs.Select(r => r.OrderBy(x => Mathf.Abs(x.t - tq)).First()).ToList();
+        foreach (var a in at) foreach (var b in at) { maxHead = Mathf.Max(maxHead, Vector3.Angle(a.head, b.head)); maxChest = Mathf.Max(maxChest, Mathf.Abs(Mathf.DeltaAngle(a.chest, b.chest))); }
+    }
+    Log("response window, 5 trials: blink times after cue = " + string.Join(" | ", blinkTimes.Select(l => string.Join(",", l.Select(x => x.ToString("F2"))))));
+    Log($"response window: max head-direction difference between trials {maxHead:F2} deg; max chest difference {maxChest:F2} deg; gaze/mode during window = {string.Join(",", windowGazes)}");
+    Log("DONE");
+}
+layout.StartCoroutine(Run());
+return "ok";

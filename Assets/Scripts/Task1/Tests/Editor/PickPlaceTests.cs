@@ -37,7 +37,7 @@ namespace XRStudy.Task1.Tests
             m_Sink = new Sink();
             m_M = new TrialStateMachine(m_Cfg, m_Sink, new StudyRng(1), () => ++m_Id);
             m_M.DeselectRequested += _ => m_Deselects++;
-            m_Trial = ScheduleGenerator.Generate(m_Cfg, 5, "S", "P4", ConditionOrderMode.Auto, MugOrderMode.Auto, 12, StudyTask.PickPlace).blocks[0].trials[0];
+            m_Trial = ScheduleGenerator.Generate(m_Cfg, 5, "S", "P4", ConditionOrderMode.Auto, MugOrderMode.Auto, 12).blocks[0].trials[0];
             m_T = 100; m_Frame = 1000; m_Dist = 0.01f; m_Place = default; m_Deselects = 0;
             m_M.Begin(m_Trial, "a1", m_T, m_Frame);
         }
@@ -137,6 +137,26 @@ namespace XRStudy.Task1.Tests
             Assert.AreEqual(TrialState.Foreperiod, m_M.State);
             Grab(m_Trial.targetOwner);
             Assert.AreEqual(TrialOutcome.PrematureContact, m_Sink.finished.Single().outcome);
+        }
+
+        [Test] // No time limit (the study default): the trial waits for the participant at every stage
+        public void NoTimeLimitByDefault()
+        {
+            var defaults = ScriptableObject.CreateInstance<ProtocolConfig>();
+            Assert.AreEqual(0f, defaults.cueToContactTimeout_s);
+            Assert.AreEqual(0f, defaults.grabToPlacementTimeout_s);
+            Object.DestroyImmediate(defaults);
+            m_Cfg.cueToContactTimeout_s = 0f; m_Cfg.grabToPlacementTimeout_s = 0f;
+            ToGrabStage();
+            StepFor(60.0);
+            Assert.AreEqual(0, m_Sink.finished.Count, "no timeout before the grab");
+            Grab(m_Trial.targetOwner);
+            m_Place = new PlacementSample { selected = true };
+            StepFor(60.0);
+            Assert.AreEqual(0, m_Sink.finished.Count, "no timeout while carrying the mug");
+            m_Place = OnPadStill; Release(m_Trial.targetOwner);
+            StepFor(m_Cfg.placementHold_s + 0.2);
+            Assert.AreEqual(TrialOutcome.Success, m_Sink.finished.Single().outcome);
         }
 
         [Test] // AC-06: outside-pad release, drop, unstable, timeouts
@@ -248,7 +268,7 @@ namespace XRStudy.Task1.Tests
         [Test]
         public void ScheduleCarriesTask()
         {
-            var s = ScheduleGenerator.Generate(m_Cfg, 9, "S", "P2", ConditionOrderMode.Auto, MugOrderMode.Auto, 12, StudyTask.PickPlace);
+            var s = ScheduleGenerator.Generate(m_Cfg, 9, "S", "P2", ConditionOrderMode.Auto, MugOrderMode.Auto, 12);
             Assert.IsTrue(s.blocks.SelectMany(b => b.trials).Concat(s.training.trials).All(t => t.task == StudyTask.PickPlace));
             StringAssert.Contains("PickPlace", s.ToCsv());
         }

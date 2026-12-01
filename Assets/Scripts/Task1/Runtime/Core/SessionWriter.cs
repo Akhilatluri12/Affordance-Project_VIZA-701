@@ -36,7 +36,6 @@ namespace XRStudy.Task1
         public int attempts;
         public int validTrials;
         public int invalidAttempts;
-        public int replacementAttempts;
         public string lastError = "";
         public string exportRoute = "adb pull /sdcard/Android/data/<bundle id>/files/Task1Sessions/<sessionId>";
         public List<ManifestFile> files = new List<ManifestFile>();
@@ -70,6 +69,10 @@ namespace XRStudy.Task1
         public const string TrialsFile = "trials.csv";
         public const string EventsFile = "events.csv";
         public const string PosesFile = "poses.csv";
+        /// <summary>Data workbook export: one row per experimental trial, the workbook's "Individual Measurements" columns.</summary>
+        public const string IndividualFile = "individual_measurements.csv";
+        /// <summary>Data workbook export: the workbook's "Summary" columns (rewritten after every experimental trial).</summary>
+        public const string SummaryFile = "summary.csv";
         public const string RecallFile = "recall_checks.csv";
         /// <summary>Name of the per-session responses CSV (the requested one-row-per-trial file).</summary>
         public string ResponsesFile { get; private set; } = "responses.csv";
@@ -109,10 +112,21 @@ namespace XRStudy.Task1
             w.OpenCsv(PosesFile, "Per-rendered-frame poses (world space). Position m, rotation quaternion.",
                 Csv.Row("sessionId", "attemptId", "time_s", "frame", "frameDt_s", "objectId", "pos_x_m", "pos_y_m", "pos_z_m",
                     "rot_x", "rot_y", "rot_z", "rot_w", "trackingValid"));
+            w.OpenCsv(IndividualFile, "Data workbook 'Individual Measurements': one row per experimental trial, exactly the workbook columns A..AH.",
+                IndividualMeasurement.CsvHeader);
             w.OpenCsv(RecallFile, "Ownership recall quiz answered by the participant during training.",
                 Csv.Row("sessionId", "participantId", "attempt", "mugLabel", "trueOwner", "answeredOwner", "correct", "time_s"));
             w.WriteManifest();
             return w;
+        }
+
+        /// <summary>Opens an extra CSV (e.g. the agent event log) once; later calls do nothing.</summary>
+        public bool OpenExtraCsv(string name, string description, string header)
+        {
+            if (Failed) return false;
+            if (m_Files.ContainsKey(name)) return true;
+            try { OpenCsv(name, description, header); return true; }
+            catch (System.Exception e) { Fail(e); return false; }
         }
 
         void OpenCsv(string name, string description, string header)
@@ -174,6 +188,27 @@ namespace XRStudy.Task1
                     fs.Flush(true);
                 }
                 m_JsonFiles.Add((name, description));
+                return true;
+            }
+            catch (Exception e) { Fail(e); return false; }
+        }
+
+        /// <summary>Writes (or replaces) a whole file atomically and lists it in the manifest.</summary>
+        public bool WriteFileReplace(string name, byte[] data, string description)
+        {
+            if (Failed) return false;
+            try
+            {
+                var path = Path.Combine(Directory, name);
+                var tmp = path + ".tmp";
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+                {
+                    fs.Write(data, 0, data.Length);
+                    fs.Flush(true);
+                }
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+                if (!m_JsonFiles.Exists(x => x.Item1 == name)) m_JsonFiles.Add((name, description));
                 return true;
             }
             catch (Exception e) { Fail(e); return false; }
@@ -272,9 +307,9 @@ namespace XRStudy.Task1
             "target_ownership", "target_slot", "mug_touched", "correct", "cue_onset_time", "response_time_s", "hand_used",
             "rng_seed", "layout_name",
             // extra columns (appended so the requested ones keep their positions)
-            "mug_order", "planned_trial_id", "attempt", "repeats_attempt", "outcome", "valid", "movement_onset_time",
+            "mug_order", "planned_trial_id", "outcome", "valid", "movement_onset_time",
             "initiation_time_s", "movement_time_s", "contact_time", "foreperiod_s", "slow_frames", "session_id",
-            // pick & place (blank for the touch task)
+            // pick & place
             "task", "release_time", "confirmation_time", "placement_duration_s", "confirmation_latency_s");
 
         public static string Row(TrialRecord r, string participantId, string sessionTimestamp, string conditionOrder, long seed,
@@ -286,7 +321,7 @@ namespace XRStudy.Task1
                 Csv.I(p.trialIndexInBlock + 1), Csv.B(p.training), p.targetOwner.ToString(), p.targetSlotName, r.contactMugId,
                 HasResponse(r) ? Csv.B(r.Correct) : "", Csv.T(r.cueTime), Csv.T(r.ResponseTime), r.contactEffector,
                 Csv.L(seed), p.layoutName,
-                mugOrder, p.plannedTrialId, Csv.I(r.attemptNumber), r.replacesAttemptId ?? "", r.outcome.ToString(), Csv.B(r.Valid),
+                mugOrder, p.plannedTrialId, r.outcome.ToString(), Csv.B(r.Valid),
                 Csv.T(r.movementOnsetTime), Csv.T(r.InitiationTime), Csv.T(r.MovementTime), Csv.T(r.contactTime),
                 Csv.T(r.foreperiodPlanned), Csv.I(r.slowFrames), sessionId,
                 p.task.ToString(), Csv.T(r.releaseTime), Csv.T(r.confirmationTime), Csv.T(r.PlacementDuration), Csv.T(r.ConfirmationLatency));
@@ -300,7 +335,7 @@ namespace XRStudy.Task1
     {
         public static readonly string Header = Csv.Row(
             "schemaVersion", "appVersion", "sessionId", "participantId", "taskId", "blockId", "plannedTrialId", "attemptId",
-            "attemptNumber", "replacesAttemptId", "trainingFlag", "task", "seed", "layoutName", "mugOrder", "targetOwner", "targetSlot",
+            "trainingFlag", "task", "seed", "layoutName", "mugOrder", "targetOwner", "targetSlot",
             "agentPresent", "responseHand", "restEffector",
             "tableOrigin_x_m", "tableOrigin_y_m", "tableOrigin_z_m", "tableYaw_deg", "handRest_x_m", "handRest_y_m", "handRest_z_m",
             "pad_x_m", "pad_y_m", "pad_z_m",
@@ -319,7 +354,7 @@ namespace XRStudy.Task1
             var p = r.planned;
             return Csv.Row(
                 schemaVersion, Application.version, sessionId, participantId, taskId, p.blockId, p.plannedTrialId, r.attemptId,
-                Csv.I(r.attemptNumber), r.replacesAttemptId ?? "", Csv.B(p.training), p.task.ToString(), Csv.L(seed), p.layoutName, mugOrder,
+                Csv.B(p.training), p.task.ToString(), Csv.L(seed), p.layoutName, mugOrder,
                 p.targetOwner.ToString(), p.targetSlotName, Csv.B(p.presence == PresenceCondition.AgentPresent), hand.ToString(), r.restEffector,
                 Csv.F(r.tableOrigin.x), Csv.F(r.tableOrigin.y), Csv.F(r.tableOrigin.z), Csv.F(r.tableYaw_deg),
                 Csv.F(r.handRest.x), Csv.F(r.handRest.y), Csv.F(r.handRest.z),

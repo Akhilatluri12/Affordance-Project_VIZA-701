@@ -338,6 +338,12 @@ PrefabInstance:
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: cd53a1771e3d64b9297ddb6274772ee7, type: 3}
       insertIndex: -1
+      addedObject: {fileID: 167902039282761148}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: cd53a1771e3d64b9297ddb6274772ee7, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 7103179052348380395}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: cd53a1771e3d64b9297ddb6274772ee7, type: 3}
+      insertIndex: -1
       addedObject: {fileID: 2353699347816819785}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: cd53a1771e3d64b9297ddb6274772ee7, type: 3}
       insertIndex: -1
@@ -348,6 +354,90 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: cd53a1771e3d64b9297ddb6274772ee7, type: 3}
   m_PrefabInstance: {fileID: 7649943575744322923}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &167902039282761148
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7416134423714242618}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bdaf1d35fb2bc44b6a78a9a51f27d6bf, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: XRStudy.Task1::XRStudy.Task1.AgentIdleBehaviour
+  participantHead: {fileID: 0}
+  seed: 7031
+  tempo: 1.4
+  participantShare: 0.35
+  participantLook_s: {x: 1.45, y: 3.6}
+  middleDistanceShare: 0.3
+  middleDistanceLook_s: {x: 1.45, y: 3.6}
+  ownHandsShare: 0.2
+  ownHandsLook_s: {x: 1.45, y: 2.85}
+  sideGlanceShare: 0.15
+  sideGlanceLook_s: {x: 0.72, y: 1.3}
+  headWeight: 0.7
+  bodyWeight: 0.1
+  clampWeight: 0.6
+  headTurnSmooth_s: 0.25
+  maxHeadSpeed_degps: 75
+  eyeFollow: 45
+  maxEyeAngle_deg: 22
+  microSaccade_deg: 0.7
+  microSaccadeInterval_s: {x: 0.43, y: 1.15}
+  neutralSpot: {x: -0.4, y: 0, z: 1.8}
+  blinkInterval_s: {x: 3.5, y: 6}
+  blinkDuration_s: 0.13
+  windowBlinks_s:
+  - 1.3
+  - 4.9
+  - 8.6
+  windowBlinkRepeat_s: 3.9
+  breathing_deg: 0.7
+  breathingRate_hz: 0.22
+  postureInterval_s: {x: 11, y: 28.5}
+  postureShiftDuration_s: {x: 1.1, y: 2.15}
+  postureShift_deg: 2
+  fingerInterval_s: {x: 8, y: 20}
+  fingerFlexDuration_s: 1.2
+  fingerFlex_deg: 7
+  clipBlend_s: 0.43
+  windowClipTime_s: 0.5
+  smile: 12
+  cheekRaise: 6
+  browRaiseInner: 4
+  eyeSquint: 4
+  handSpread_m: 0.16
+  handAboveTable_m: 0.03
+  handWeight: 1
+  plantFeet: 1
+  ankleHeight_m: 0.08
+  footWeight: 1
+--- !u!114 &7103179052348380395
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7416134423714242618}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d01132ee872b41c1acc1a929ae54d4e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: XRStudy.Task1::XRStudy.Task1.AgentMugReaction
+  eyesDelay_s: 0.4
+  headDelay_s: 0.15
+  followLag_s: 0.3
+  maxHeadTurn_deg: 25
+  lookUp_s: 1.2
+  lookUpDuration_s: 1
+  returnDuration_s: 0.7
+  cutReturnDuration_s: 0.4
+  browInner: 0.14
+  browOuter: 0.1
+  browIn_s: 0.3
+  browOut_s: 0.5
 --- !u!114 &2353699347816819785
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -361,11 +451,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: XRStudy.Task1::XRStudy.Task1.AgentLookAt
   target: {fileID: 0}
-  weight: 1
-  bodyWeight: 0.05
-  headWeight: 0.6
-  eyesWeight: 0
-  clampWeight: 0.6
 --- !u!114 &1763745678066960311
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -378,8 +463,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: be35a278a110843bf8488f297a15567e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: XRStudy.Task1::XRStudy.Task1.SeatedAvatarAligner
-  hipsInAnchor: {x: 0, y: 0.53, z: -0.02}
+  hipsInAnchor: {x: 0, y: 0.56, z: -0.02}
   alignAfterFrames: 2
+  matchParticipantEyeHeight: 0
+  participantHead: {fileID: 0}
+  minScale: 0.92
+  maxScale: 1.08
+  toeAboveFloor_m: 0.025
+  eyeAboveHeadBone_m: 0.085
+  hideLegs: 0
 --- !u!4 &7899514251968576128 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: cd53a1771e3d64b9297ddb6274772ee7, type: 3}

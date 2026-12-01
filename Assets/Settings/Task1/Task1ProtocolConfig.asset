@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6e17472bbdcfd47ac9a9b3a4da510b39, type: 3}
   m_Name: Task1ProtocolConfig
   m_EditorClassIdentifier: XRStudy.Task1::XRStudy.Task1.ProtocolConfig
-  protocolId: Task1-MugTouch-MR
+  protocolId: Task1-MugPickPlace-MR
   protocolVersion: 0.2.0-pilot
   schemaVersion: 2.0
   taskId: Task1
@@ -26,6 +26,13 @@ MonoBehaviour:
   speedWindow_s: 0.1
   foreperiodMin_s: 0.8
   foreperiodMax_s: 1.5
+  cueStyle: 0
+  highlightTargetInPractice: 0
+  highlightTargetInStudy: 0
+  pickPlaceCommand: Pick up {mug}
+  ownedPhrase: your mug
+  agentOwnedPhrase: '{agent}''s mug'
+  neutralPhrase: no one's mug
   cueDuration_s: 0
   cueColor: {r: 1, g: 0.85, b: 0.15, a: 1}
   cueIntensity: 2.5
@@ -35,9 +42,28 @@ MonoBehaviour:
   hoverDistance_m: 0.05
   contactRearm_m: 0.02
   hoverHighlight: 1
-  defaultTasks: 2
+  hoverHighlightInPractice: 0
+  hoverHighlightInStudyBlocks: 0
+  practiceWithShapes: 1
+  practiceCommand: Pick up the {shape}
+  practiceShapes:
+  - slotOwner: 0
+    shapeName: cube
+    kind: 0
+    color: {r: 0.98, g: 0.82, b: 0.22, a: 1}
+    model: {fileID: 0}
+  - slotOwner: 1
+    shapeName: ball
+    kind: 1
+    color: {r: 0.66, g: 0.45, b: 0.88, a: 1}
+    model: {fileID: 0}
+  - slotOwner: 2
+    shapeName: cylinder
+    kind: 2
+    color: {r: 0.98, g: 0.56, b: 0.2, a: 1}
+    model: {fileID: 0}
   defaultConditions: 0
-  grabToPlacementTimeout_s: 10
+  grabToPlacementTimeout_s: 0
   placementSettleTimeout_s: 3
   padVerticalTolerance_m: 0.02
   padMaxTilt_deg: 15
@@ -46,7 +72,7 @@ MonoBehaviour:
   placementHold_s: 0.3
   dropBelowTable_m: 0.08
   outOfBoundsRadius_m: 1
-  cueToContactTimeout_s: 5
+  cueToContactTimeout_s: 0
   trackingLossGrace_s: 0.15
   interTrialInterval_s: 1
   trainingFeedback_s: 1.6
@@ -67,19 +93,28 @@ MonoBehaviour:
     colorName: blue
     color: {r: 0.36, g: 0.62, b: 1, a: 1}
     shape: 0
+    model: {fileID: 6730422955448588448, guid: e7658fd78f4f3408abaf211e2704f445, type: 3}
+    displayName: blue mug with the birds
+    showSticker: 0
   - owner: 1
     label: N
     colorName: green
     color: {r: 0.42, g: 0.8, b: 0.45, a: 1}
     shape: 1
+    model: {fileID: 7118852485660736199, guid: c98330888c35b45c99b56fad2694f51a, type: 3}
+    displayName: flowered mug
+    showSticker: 0
   - owner: 2
     label: NPC
     colorName: red
     color: {r: 0.93, g: 0.4, b: 0.4, a: 1}
     shape: 2
+    model: {fileID: 1956967745791791544, guid: 012b1d3c6ccc14d44b70e294512cd63b, type: 3}
+    displayName: striped red and blue mug
+    showSticker: 0
   agentName: Alex
   agentAvatar: 1
   targetRefreshRate_hz: 90
   realTableWidth_m: 1.2
   realTableDepth_m: 0.8
-  controllerOnTableHeight_m: 0.03
+  controllerOnTableHeight_m: 0.025
