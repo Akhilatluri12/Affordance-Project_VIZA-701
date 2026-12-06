@@ -140,6 +140,7 @@ namespace XRStudy.Task1.Editor
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             inst.AddComponent<AgentIdleBehaviour>();
             inst.AddComponent<AgentMugReaction>();
+            inst.AddComponent<AgentAmbientMovement>();
             inst.AddComponent<AgentLookAt>();
             inst.AddComponent<SeatedAvatarAligner>();
             foreach (var c in inst.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(c);

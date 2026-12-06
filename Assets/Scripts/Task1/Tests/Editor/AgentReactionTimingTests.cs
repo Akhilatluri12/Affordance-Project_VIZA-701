@@ -44,10 +44,12 @@ namespace XRStudy.Task1.Tests
                     var rec = m.Current; double t = T;
                     m.OnSelectEntered(o, o.ToString(), true, "Right Hand/Near-Far", ++key, t, F);
                     // TrialManager's listener-only notification, and a listener that behaves like the reaction:
-                    if (withListener && rec != null && rec.contactTime == t && rec.contactOwner == o.ToString() && o == Owner.AgentOwned)
+                    if (withListener && rec != null && rec.contactTime == t && rec.contactOwner == o.ToString())
                     {
+                        // One behaviour per pick: the agent-mug reaction for his mug, an ambient variant (seeded choice) otherwise.
                         reactions.Add(t);
                         var r = new AgentMugReactionProbe(); r.React(t); r.Advance(5.0);   // reads, computes its own timeline
+                        if (o != Owner.AgentOwned) { var rng = new System.Random((int)AgentAmbientMovement.SeedFor(4)); rng.Next(3); }
                     }
                 }
                 Step(70); Step(100);                       // rest hold + foreperiod -> cue
@@ -75,7 +77,17 @@ namespace XRStudy.Task1.Tests
             public void Advance(double s) { Start = m_Grab + 0.40; LookUp = m_Grab + 1.60; End = m_Grab + 1.60 + 1.50 + 0.80; }
         }
 
-        [Test] // Identical logged values with and without the reaction listener; it fires once, at the pick, only for the agent's mug
+        [Test] // The ambient variant choice is seeded from the participant number: deterministic, varies across participants
+        public void AmbientSeedIsDeterministic()
+        {
+            Assert.AreEqual(AgentAmbientMovement.SeedFor(7), AgentAmbientMovement.SeedFor(7));
+            Assert.AreNotEqual(AgentAmbientMovement.SeedFor(7), AgentAmbientMovement.SeedFor(8));
+            var seen = new HashSet<int>();
+            for (long pid = 0; pid < 40; pid++) { long s = AgentAmbientMovement.SeedFor(pid); var r = new System.Random((int)(s ^ (s >> 32))); seen.Add(r.Next(3)); }
+            Assert.AreEqual(3, seen.Count, "all three variants occur");
+        }
+
+        [Test] // Identical logged values with and without the behaviour listeners; exactly one behaviour per pick, at the grab
         public void ReactionDoesNotChangeMeasurement()
         {
             foreach (var (target, picked) in new[] { (Owner.AgentOwned, Owner.AgentOwned), (Owner.Owned, Owner.AgentOwned), (Owner.Owned, Owner.Owned), (Owner.Neutral, Owner.Neutral) })
@@ -83,9 +95,8 @@ namespace XRStudy.Task1.Tests
                 var off = Run(target, picked, false);
                 var on = Run(target, picked, true);
                 CollectionAssert.AreEqual(off.rows, on.rows, $"target {target}, picked {picked}: every logged value identical");
-                int expected = picked == Owner.AgentOwned ? 1 : 0;
-                Assert.AreEqual(expected, on.reactions.Count, $"target {target}, picked {picked}: fires once for the agent's mug only");
-                if (expected == 1) Assert.AreEqual(on.grabTime, on.reactions[0], 1e-12, "fires at the grab, never before");
+                Assert.AreEqual(1, on.reactions.Count, $"target {target}, picked {picked}: exactly one behaviour per pick");
+                Assert.AreEqual(on.grabTime, on.reactions[0], 1e-12, "fires at the grab, never before");
             }
         }
     }

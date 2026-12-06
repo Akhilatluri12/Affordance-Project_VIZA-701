@@ -39,21 +39,22 @@ namespace XRStudy.Task1
         public static readonly string[] AgentEventHeader =
         {
             "sessionId", "participantId", "trials_num", "planned_trial_id", "target_mug", "picked_mug", "picked_mug_name",
-            "grab_time_s", "reaction_start_s", "look_participant_s", "return_start_s", "reaction_end_s", "ended_by",
+            "grab_time_s", "reaction_start_s", "look_participant_s", "return_start_s", "reaction_end_s", "ended_by", "behavior_type",
         };
         public string AgentEventFile => $"{m_ParticipantId}_agent_events.csv";
 
         static string T(double s) => Csv.T(s >= 0 ? s : (double?)null);
 
         /// <summary>Writes one agent reaction (times on the session clock, s; blank = that phase was not reached) and flushes it.</summary>
-        public void LogAgentReaction(string plannedTrialId, string targetMug, string pickedMugName, double grab, double start, double lookUp, double returnStart, double end, string endedBy)
+        public void LogAgentReaction(string plannedTrialId, string targetMug, string pickedMugName, double grab, double start, double lookUp, double returnStart, double end, string endedBy,
+            string pickedRole = "AgentOwned", string behaviorType = "agent_mug_reaction")
         {
             if (m_Writer == null) return;
             // trials_num = the workbook row of this trial (committed after the reaction started if the trial was still running).
             int trialsNum = m_Individual.FindIndex(r => r.plannedTrialId == plannedTrialId) + 1;
             if (trialsNum <= 0) trialsNum = m_Individual.Count + 1;
-            m_Writer.Append(AgentEventFile, Csv.Row(m_SessionId, m_ParticipantId, Csv.I(trialsNum), plannedTrialId, targetMug, "AgentOwned", pickedMugName,
-                T(grab), T(start), T(lookUp), T(returnStart), T(end), endedBy));
+            m_Writer.Append(AgentEventFile, Csv.Row(m_SessionId, m_ParticipantId, Csv.I(trialsNum), plannedTrialId, targetMug, pickedRole, pickedMugName,
+                T(grab), T(start), T(lookUp), T(returnStart), T(end), endedBy, behaviorType));
             m_Writer.Flush();
         }
 

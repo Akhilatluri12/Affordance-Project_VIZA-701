@@ -50,6 +50,8 @@ namespace XRStudy.Task1
         public string buildInfo;
         /// <summary>Room fit for the agent, from calibration: "" = fine; otherwise the warning shown to the experimenter.</summary>
         public string roomFitWarning = "";
+        /// <summary>Seed of the agent's ambient-movement variant choice (from the participant number).</summary>
+        public long ambientSeed;
         public List<TrialTrace> trials = new List<TrialTrace>();
 
         public MugRoleEntry Entry(Owner role)

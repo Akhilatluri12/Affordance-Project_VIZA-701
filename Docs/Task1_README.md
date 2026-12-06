@@ -569,9 +569,36 @@ across sessions and rooms.
   before the earliest next cue (about 3.1 s). No speech, mouth, gestures or reaching; hands and body do not move.
   Measured in simulated sessions: start +0.40, look-up +1.20, return +2.20, end +2.90 s in every reaction; 0.44-1.16 s
   before the next cue.
-* Before the pick Alex keeps the response-window behaviour; picks of Owned/Neutral mugs and trials without Alex are
-  unchanged.
+* Before the pick Alex keeps the response-window behaviour; picks of Owned/Neutral mugs get the ambient movement below;
+  trials without Alex are unchanged.
 * **Agent event log** `P<id>_agent_events.csv` (session folder, next to `participant_metadata.json`), one row per
-  reaction: `sessionId, participantId, trials_num, planned_trial_id, target_mug, picked_mug, picked_mug_name,
-  grab_time_s, reaction_start_s, look_participant_s, return_start_s, reaction_end_s, ended_by` (session clock, s;
-  `ended_by` = completed, or cue / hidden if it had to blend out).
+  pick in an agent-present experimental trial: `sessionId, participantId, trials_num, planned_trial_id, target_mug,
+  picked_mug, picked_mug_name, grab_time_s, reaction_start_s, look_participant_s, return_start_s, reaction_end_s,
+  ended_by, behavior_type` (session clock, s; `ended_by` = completed, or cue / hidden if it had to blend out;
+  `behavior_type` = `agent_mug_reaction` or `ambient_<variant>`; `look_participant_s` is blank for ambient rows).
+
+## Alex's ambient movement and the "alive" neutral state (4 Dec)
+
+* `AgentAmbientMovement` (new, on the avatar). Trigger: the same pick event, when the picked mug is the participant's
+  own (Owned) or the Neutral mug, in experimental trials with Alex present (wrong picks included). Exactly one behaviour
+  per pick: his mug -> the reaction above (unchanged); any other mug -> one ambient variant. Not a reaction to the mug:
+  no look at any mug, the square, the oval or the hand; no expression change, speech, gestures or reaching.
+* Three variants, chosen per pick by a dedicated `System.Random` seeded from the participant number
+  (`AgentAmbientMovement.SeedFor(pid)`, saved as `ambientSeed` in `participant_metadata.json`; separate from the
+  trial-order and role RNGs):
+  * `glance_left_weight_shift` - glance to the participant's left (slightly above eye level) + weight shift (2 deg
+    twist, 1.5 deg lean);
+  * `glance_right_shoulder_adjust` - glance to the participant's right + shoulder adjust (3 deg, 1 deg twist);
+  * `look_up_hand_shift` - brief look up/past the participant + small hand shift (2 cm, finger flex 0.8).
+* Timeline after the grab (same in every play): eyes +0.40 s, head follows +0.15 s later (at most 18 deg), body shift
+  eases in 0.5-1.2 s and out 1.8-2.6 s, gaze returns +1.60 s, done +2.90 s (before the earliest next cue). Safety
+  blend-out of 0.4 s only if still running at the next cue (`ended_by = cue`).
+* **Response window (cue -> pick), identical in every trial and role:** breathing (phase from the cue), blinks at
+  +0.9 s and +3.6 s (repeat 3.9 s), scripted micro-saccades at +0.5/1.3/2.2/3.0 s (0.5/0.4/0.3 deg, repeat 3.4 s),
+  slight head/gaze drift (1.0 deg yaw, period 6 s; 0.5 deg pitch, period 4.5 s; zero at the cue), gaze on the neutral
+  target - never toward a mug.
+* **Between trials in a block:** the same alive loop continues (blinks every 4.2 s); when the hand rests on the oval it
+  eases back to the baseline within 0.6 s so every cue starts from the same state.
+* Checked (Play mode, `Tools/Task1DataCheck/sim/alex_ambient_check.cs.txt`): 1 behaviour per pick, none before the
+  grab, none with Alex absent; ambient gaze targets at least 35 deg from every mug, the square and the oval; response
+  window gaze targets identical across trials (0.00 deg), head within 0.5 deg, first blink at 0.93 s in every trial.

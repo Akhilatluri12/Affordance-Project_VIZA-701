@@ -130,11 +130,13 @@ namespace XRStudy.Task1
             m_Trials.MugPicked += (mug, rec, t) =>
             {
                 var p = rec.planned;
-                if (p == null || p.training || p.presence != PresenceCondition.AgentPresent || !m_Agent.Present || mug.Owner != Owner.AgentOwned) return;
-                m_Agent.ReactToPick(mug.transform, p.plannedTrialId, p.targetOwner.ToString(), mug.DisplayName, t);
+                if (p == null || p.training || p.presence != PresenceCondition.AgentPresent || !m_Agent.Present) return;
+                if (mug.Owner == Owner.AgentOwned) m_Agent.ReactToPick(mug.transform, p.plannedTrialId, p.targetOwner.ToString(), mug.DisplayName, t);
+                // Own or neutral mug (wrong picks included): mild ambient movement, never toward any mug.
+                else m_Agent.AmbientOnPick(p.plannedTrialId, p.targetOwner.ToString(), mug.Owner.ToString(), mug.DisplayName, t);
             };
-            m_Agent.ReactionFinished += (plannedId, target, mugName, grab, start, lookUp, ret, end, endedBy) =>
-                m_Logger.LogAgentReaction(plannedId, target, mugName, grab, start, lookUp, ret, end, endedBy);
+            m_Agent.BehaviourFinished += (plannedId, target, role, mugName, type, grab, start, lookUp, ret, end, endedBy) =>
+                m_Logger.LogAgentReaction(plannedId, target, mugName, grab, start, lookUp, ret, end, endedBy, role, type);
             m_Trials.TrialCommitted += r => m_LastOutcome = $"{r.planned.plannedTrialId} {r.outcome}" +
                 (r.ResponseTime.HasValue ? $" RT {r.ResponseTime.Value * 1000:0} ms" : "");
             m_TrialsPerBlock = m_Protocol ? m_Protocol.trialsPerBlock : 12;
@@ -1062,6 +1064,7 @@ namespace XRStudy.Task1
             rec.chosenMugSlotIndex = owned?.slotIndex ?? -1;
             rec.buildVersion = Application.version;
             rec.roomFitWarning = m_RoomFitWarning;
+            rec.ambientSeed = AgentAmbientMovement.SeedFor(rec.pid);
             rec.buildInfo = LoadBuildInfo();
             m_MugAssigned = true;
 

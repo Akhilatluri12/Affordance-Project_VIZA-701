@@ -94,6 +94,7 @@ namespace XRStudy.Task1
         {
             if (!m_AgentRoot) return;
             foreach (var i in m_AgentRoot.GetComponentsInChildren<AgentIdleBehaviour>(true)) i.SetParticipant(pid);
+            foreach (var a in m_AgentRoot.GetComponentsInChildren<AgentAmbientMovement>(true)) a.SetParticipant(pid);
         }
 
         /// <summary>A finished reaction to a pick of the agent's mug (forwarded from AgentMugReaction, for the agent event log).</summary>
@@ -113,13 +114,32 @@ namespace XRStudy.Task1
         {
             if (!m_AgentRoot) return;
             foreach (var r in m_AgentRoot.GetComponentsInChildren<AgentMugReaction>()) r.Cut(reason);
+            foreach (var a in m_AgentRoot.GetComponentsInChildren<AgentAmbientMovement>()) a.Cut(reason);
         }
+
+        /// <summary>The participant picked up their own or the neutral mug (agent present): mild ambient movement.</summary>
+        public void AmbientOnPick(string plannedTrialId, string targetRole, string pickedRole, string mugName, double grabClock)
+        {
+            if (!Present || !m_AgentRoot) return;
+            HookReactions();
+            foreach (var a in m_AgentRoot.GetComponentsInChildren<AgentAmbientMovement>()) a.Play(plannedTrialId, targetRole, pickedRole, mugName, grabClock);
+        }
+
+        /// <summary>Any agent behaviour after a pick finished: reaction to his mug or ambient movement (for the agent event log).</summary>
+        public event Action<string, string, string, string, string, double, double, double, double, double, string> BehaviourFinished;
 
         void HookReactions()
         {
             if (m_ReactionHooked || !m_AgentRoot) return;
             foreach (var r in m_AgentRoot.GetComponentsInChildren<AgentMugReaction>(true))
-                r.Finished += (a, b, c, d, e, f, g, h, i) => ReactionFinished?.Invoke(a, b, c, d, e, f, g, h, i);
+                r.Finished += (a, b, c, d, e, f, g, h, i) =>
+                {
+                    ReactionFinished?.Invoke(a, b, c, d, e, f, g, h, i);
+                    BehaviourFinished?.Invoke(a, b, "AgentOwned", c, "agent_mug_reaction", d, e, f, g, h, i);
+                };
+            foreach (var m in m_AgentRoot.GetComponentsInChildren<AgentAmbientMovement>(true))
+                m.Finished += (plan, target, role, name, type, grab, start, ret, end, endedBy) =>
+                    BehaviourFinished?.Invoke(plan, target, role, name, type, grab, start, -1, ret, end, endedBy);
             m_ReactionHooked = true;
         }
 

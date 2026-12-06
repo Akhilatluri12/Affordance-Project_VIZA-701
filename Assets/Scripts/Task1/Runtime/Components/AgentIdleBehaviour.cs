@@ -72,8 +72,21 @@ namespace XRStudy.Task1
         [Header("Blinks (free: irregular; trials: fixed times after the cue). Fast, not affected by tempo.")]
         public Vector2 blinkInterval_s = new Vector2(3.5f, 6f);
         public float blinkDuration_s = 0.13f;
-        public float[] windowBlinks_s = { 1.3f, 4.9f, 8.6f };
+        public float[] windowBlinks_s = { 0.9f, 3.6f };
         public float windowBlinkRepeat_s = 3.9f;
+
+        [Header("Neutral state inside a block: subtly alive. After every cue the same script plays (identical in every trial).")]
+        [Tooltip("Small eye movements (s after the cue, then repeating every windowSaccadeRepeat_s): times and offsets (deg, x right / y up) around the neutral spot.")]
+        public float[] windowSaccadeTimes_s = { 0.5f, 1.3f, 2.2f, 3.0f };
+        public Vector2[] windowSaccadeOffsets_deg = { new Vector2(0.5f, 0.2f), new Vector2(-0.4f, -0.1f), new Vector2(0.3f, -0.25f), Vector2.zero };
+        public float windowSaccadeRepeat_s = 3.4f;
+        [Tooltip("Very slow head drift around the neutral spot (deg), zero at every cue.")]
+        public float drift_deg = 1.0f;
+        public float driftYawPeriod_s = 6f, driftPitchPeriod_s = 4.5f;
+        [Tooltip("Between trials (before the hand rests): a blink every ... s.")]
+        public float betweenTrialBlinkInterval_s = 4.2f;
+        [Tooltip("Once the hand rests on the oval, drift and eye offsets ease to zero and breathing to its rest point in this time, so every cue starts from the same state (min foreperiod 0.8 s).")]
+        public float baselineEase_s = 0.6f;
 
         [Header("Body (durations before tempo)")]
         public float breathing_deg = 0.7f, breathingRate_hz = 0.22f;
@@ -107,6 +120,10 @@ namespace XRStudy.Task1
         [NonSerialized] public float overrideHeadSmooth_s;
         /// <summary>Extra brow raise (0-1) on top of the resting expression.</summary>
         [NonSerialized] public float extraBrowInner, extraBrowOuter;
+        /// <summary>Extra posture (deg: x = twist, y = lean), shoulder lift (deg), finger flex (0-1) and hand shift (m, sideways within
+        /// the resting zone) - set only by AgentAmbientMovement.</summary>
+        [NonSerialized] public Vector2 extraPosture;
+        [NonSerialized] public float extraShoulder, extraFinger, extraHandShift;
         public Vector3 HeadPosition => HeadPos;
         /// <summary>The neutral middle-distance gaze point (used by the reaction to limit the head turn).</summary>
         public Vector3 NeutralGazePoint => HeadPos + transform.rotation * neutralSpot;
@@ -135,6 +152,8 @@ namespace XRStudy.Task1
         float m_FingerNext, m_FingerStart = -10f; int m_FingerIndex;
         float m_ReadyTime, m_CueTime;
         float m_BreathEnvelope = 1f;
+        float m_NeutralClock;           // time base of the alive neutral loop between trials (continues the last cue's script)
+        bool m_PreCue; float m_PreCueTime;
         bool m_ClipHeld;
         long m_Pid;
         int m_TrialsDone;
@@ -231,6 +250,7 @@ namespace XRStudy.Task1
         {
             m_InBlock = true;
             EnterReady();
+            m_NeutralClock = Time.time; m_PreCue = false;
             Emit("block-start");
         }
 
@@ -249,6 +269,8 @@ namespace XRStudy.Task1
         /// <summary>Neutral state (before a cue). Called at block start; repeated calls during a block change nothing.</summary>
         public void EnterReady()
         {
+            // Inside a block: the hand now rests on the oval - ease drift, eye offsets and breathing to the cue baseline.
+            if (m_Mode == Mode.Ready && m_InBlock) { if (!m_PreCue) { m_PreCue = true; m_PreCueTime = Time.time; } return; }
             if (m_Mode != Mode.Free) return;
             m_Mode = Mode.Ready;
             m_ReadyTime = Time.time;
@@ -268,6 +290,7 @@ namespace XRStudy.Task1
             if (m_Mode == Mode.Free) EnterReady();
             m_Mode = Mode.Window;
             m_CueTime = Time.time;
+            m_PreCue = false;
             Emit("cue");
         }
 
@@ -276,7 +299,8 @@ namespace XRStudy.Task1
         {
             if (m_Mode == Mode.Free) return;
             m_TrialsDone++;
-            if (m_InBlock) { m_Mode = Mode.Ready; Emit("trial-end"); return; }
+            // Continue the same script's clock between trials (no jump in breathing, drift or eye offsets).
+            if (m_InBlock) { m_Mode = Mode.Ready; m_NeutralClock = m_CueTime; m_PreCue = false; Emit("trial-end"); return; }
             m_Mode = Mode.Free;
             m_ClipHeld = false;
             if (m_Animator) m_Animator.speed = 1f;
@@ -318,7 +342,13 @@ namespace XRStudy.Task1
 
         Vector3 GazePoint()
         {
-            if (m_Mode != Mode.Free) return HeadPos + transform.rotation * neutralSpot;
+            if (m_Mode != Mode.Free)
+            {
+                float now = Time.time, tn = NeutralTime(now), env = NeutralEnvelope(now);
+                float yaw = drift_deg * Mathf.Sin(2f * Mathf.PI * tn / driftYawPeriod_s) * env;
+                float pitch = 0.5f * drift_deg * Mathf.Sin(2f * Mathf.PI * tn / driftPitchPeriod_s) * env;
+                return HeadPos + transform.rotation * (Quaternion.Euler(-pitch, yaw, 0f) * neutralSpot);
+            }
             switch (m_Gaze)
             {
                 case Gaze.Participant: { var p = Participant; return p ? p.position : HeadPos + transform.forward * 1.5f; }
@@ -367,19 +397,32 @@ namespace XRStudy.Task1
                 // Neutral state: neutral gaze and posture, still fingers, no micro-saccades, clip held at a fixed frame;
                 // breathing eases out before the cue and restarts at phase 0 at the cue (identical after every cue).
                 if (m_PostureTarget != Vector2.zero) StartPostureShift(now, Vector2.zero, 0.6f * tempo);
-                m_MicroTarget = Vector3.zero;
                 m_FingerStart = -10f;
+                float tn = NeutralTime(now), env = NeutralEnvelope(now);
+                // Small eye movements from the fixed script (eyes stay fast; only their timing is scripted).
+                var off = ScriptedSaccade(tn) * env;
+                float dist = Vector3.Distance(HeadPos, GazePoint());
+                m_MicroTarget = transform.rotation * new Vector3(Mathf.Tan(off.x * Mathf.Deg2Rad) * dist, Mathf.Tan(off.y * Mathf.Deg2Rad) * dist, 0f);
                 if (!m_ClipHeld && m_Animator && now - m_ReadyTime >= clipBlend_s * tempo + 0.02f && !m_Animator.IsInTransition(0))
                 {
                     m_Animator.PlayInFixedTime(m_Animator.GetCurrentAnimatorStateInfo(0).shortNameHash, 0, windowClipTime_s + clipBlend_s * tempo);
                     m_Animator.speed = 0f;
                     m_ClipHeld = true;
                 }
-                if (m_Mode == Mode.Ready) m_BreathEnvelope = Mathf.MoveTowards(m_BreathEnvelope, 0f, dt * 2.5f);
+                if (m_Mode == Mode.Ready)
+                {
+                    // Between trials: breathing and blinks continue; once the hand rests, everything eases to the cue baseline.
+                    m_BreathEnvelope = env;
+                    if (!m_PreCue && betweenTrialBlinkInterval_s > 0.5f)
+                    {
+                        float prev = tn - dt, k = Mathf.Floor(tn / betweenTrialBlinkInterval_s) * betweenTrialBlinkInterval_s + 1.0f;
+                        if (k > prev && k <= tn) Blink(now);
+                    }
+                }
                 else
                 {
                     float tc = now - m_CueTime;
-                    m_BreathEnvelope = Mathf.Clamp01(tc / 0.6f);
+                    m_BreathEnvelope = 1f;   // normal breathing from phase 0 at the cue
                     float prev = tc - dt;
                     foreach (float b in WindowBlinkTimes(tc))
                         if (b > prev && b <= tc) Blink(now);
@@ -409,6 +452,28 @@ namespace XRStudy.Task1
             m_FootW = Mathf.MoveTowards(m_FootW, plantFeet ? footWeight : 0f, dt * 1.5f / tempo);
         }
 
+        /// <summary>Time in the neutral script: since the cue in the response window, else continuing from the last cue.</summary>
+        float NeutralTime(float now) => m_Mode == Mode.Window ? now - m_CueTime : now - m_NeutralClock;
+
+        /// <summary>1 normally; after the hand rests on the oval (before the cue) eases to 0 over baselineEase_s.</summary>
+        float NeutralEnvelope(float now)
+        {
+            if (m_Mode != Mode.Ready || !m_PreCue) return 1f;
+            float a = Mathf.Clamp01((now - m_PreCueTime) / Mathf.Max(0.05f, baselineEase_s));
+            return 1f - a * a * (3f - 2f * a);
+        }
+
+        /// <summary>Eye offset (deg) of the fixed saccade script at time t after the cue (zero before the first one).</summary>
+        Vector2 ScriptedSaccade(float t)
+        {
+            if (windowSaccadeTimes_s == null || windowSaccadeTimes_s.Length == 0 || t < windowSaccadeTimes_s[0]) return Vector2.zero;
+            float rep = Mathf.Max(windowSaccadeTimes_s[windowSaccadeTimes_s.Length - 1] + 0.1f, windowSaccadeRepeat_s);
+            float tt = t < rep ? t : windowSaccadeTimes_s[0] + Mathf.Repeat(t - windowSaccadeTimes_s[0], rep - windowSaccadeTimes_s[0]);
+            Vector2 v = Vector2.zero;
+            for (int i = 0; i < windowSaccadeTimes_s.Length && i < windowSaccadeOffsets_deg.Length; i++) if (tt >= windowSaccadeTimes_s[i]) v = windowSaccadeOffsets_deg[i];
+            return v;
+        }
+
         IEnumerable<float> WindowBlinkTimes(float upTo)
         {
             float last = 0f;
@@ -425,7 +490,7 @@ namespace XRStudy.Task1
             Vector3 fwd = m_Facing * Vector3.forward, right = m_Facing * Vector3.right;
             if (m_HandW > 0f && m_HasTable)
             {
-                Vector3 c = HandsCentre;
+                Vector3 c = HandsCentre + right * extraHandShift;
                 SetGoal(AvatarIKGoal.LeftHand, AvatarIKHint.LeftElbow, c - right * handSpread_m, m_FarEdge - fwd * 0.2f - right * 0.38f + Vector3.up * 0.02f, m_HandW);
                 SetGoal(AvatarIKGoal.RightHand, AvatarIKHint.RightElbow, c + right * handSpread_m, m_FarEdge - fwd * 0.2f + right * 0.38f + Vector3.up * 0.02f, m_HandW);
             }
@@ -464,10 +529,10 @@ namespace XRStudy.Task1
             if (!m_HasLook) return;
             float now = Time.time;
             Vector3 right = transform.right, up = transform.up;
-            float phase = m_Mode == Mode.Window ? now - m_CueTime : now;
+            float phase = m_Mode == Mode.Free ? now : NeutralTime(now);
             float breath = Mathf.Sin(phase * Mathf.PI * 2f * breathingRate_hz) * breathing_deg * m_BreathEnvelope;
-            if (m_Chest) m_Chest.rotation = Quaternion.AngleAxis(m_Posture.x, up) * Quaternion.AngleAxis(m_Posture.y - breath, right) * m_Chest.rotation;
-            float lift = Mathf.Max(0f, breath) * 0.8f;
+            if (m_Chest) m_Chest.rotation = Quaternion.AngleAxis(m_Posture.x + extraPosture.x, up) * Quaternion.AngleAxis(m_Posture.y + extraPosture.y - breath, right) * m_Chest.rotation;
+            float lift = Mathf.Max(0f, breath) * 0.8f + extraShoulder;
             if (m_LShoulder) m_LShoulder.rotation = Quaternion.AngleAxis(lift, transform.forward) * m_LShoulder.rotation;
             if (m_RShoulder) m_RShoulder.rotation = Quaternion.AngleAxis(-lift, transform.forward) * m_RShoulder.rotation;
             float fd = fingerFlexDuration_s * tempo, tf = now - m_FingerStart;
@@ -476,6 +541,8 @@ namespace XRStudy.Task1
                 var f = m_Fingers[Mathf.Clamp(m_FingerIndex, 0, m_Fingers.Count - 1)];
                 f.localRotation *= Quaternion.Euler(0f, 0f, Mathf.Sin(tf / fd * Mathf.PI) * fingerFlex_deg);
             }
+            if (extraFinger > 0f)
+                foreach (var f in m_Fingers) if (f) f.localRotation *= Quaternion.Euler(0f, 0f, extraFinger * fingerFlex_deg);
             AimEye(m_LEye, m_LEyeFwd);
             AimEye(m_REye, m_REyeFwd);
             foreach (var (smr, i, w) in m_Expr) if (smr) smr.SetBlendShapeWeight(i, w);

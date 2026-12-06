@@ -1,0 +1,96 @@
+// Unity Editor (Play mode) script (copy to .cs; `unity command script eval --file`): simulated agent-present block with
+// picks of each role. Checks exactly one behaviour per pick (agent-mug reaction for his mug, an ambient variant otherwise),
+// the reaction timeline, that ambient gaze targets never come near a mug / the square / the oval, that every behaviour
+// ends before the next cue, that nothing fires with the agent absent, and that the response window (cue -> pick) is
+// identical across trials and roles, never toward a mug, and not static. Logs lines starting with [Ambient].
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using XRStudy.Task1;
+var flow = Object.FindFirstObjectByType<StudyFlowController>();
+var sim = Object.FindFirstObjectByType<TrialSimulator>();
+var layout = Object.FindFirstObjectByType<LayoutController>();
+var table = Object.FindFirstObjectByType<TableCalibration>();
+var agent = Object.FindFirstObjectByType<AgentPresenceController>(FindObjectsInactive.Include);
+var cfg = Resources.FindObjectsOfTypeAll<ProtocolConfig>().First(c => c.agentPresentLayout);
+void Log(string s) => Debug.Log("[Ambient] " + s);
+IEnumerator Run()
+{
+    yield return new WaitForSecondsRealtime(0.5f);
+    if (sim) sim.enabled = false; flow.StopAllCoroutines(); flow.enabled = false;
+    var cam = Camera.main.transform;
+    foreach (var m in cam.GetComponents<MonoBehaviour>()) if (m.GetType().Name.Contains("TrackedPoseDriver")) m.enabled = false;
+    table.Apply(new TableCalibrationData { position = new Vector3(0f, 0.72f, 0f), method = "Debug", depth_m = 0.75f }, false);
+    agent.SetAvatar(cfg.agentAvatar); layout.Apply(cfg.agentPresentLayout, 0); agent.SetPresent(true); agent.SetParticipant(5);
+    cam.position = new Vector3(0f, 1.15f, -0.35f);
+    yield return new WaitForSeconds(2.5f);
+    var idle = Object.FindObjectsByType<AgentIdleBehaviour>(FindObjectsSortMode.None).First(a => a.isActiveAndEnabled);
+    var amb = idle.GetComponent<AgentAmbientMovement>();
+    var head = idle.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head);
+    var gazeM = typeof(AgentIdleBehaviour).GetMethod("GazePoint", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    var targets = layout.Mugs.Select(m => m.transform.position + Vector3.up * 0.05f).ToList();
+    targets.Add(layout.Pad.transform.position); targets.Add(layout.HandRest.transform.position);
+    float MinAngle(Vector3 from, Vector3 lookAt) => targets.Min(t => Vector3.Angle(lookAt - from, t - from));
+    var perVar = new Dictionary<string, (float a, int i)>();
+    void Track(string v, Vector3 from, Vector3 lookAt) { for (int i = 0; i < targets.Count; i++) { float a = Vector3.Angle(lookAt - from, targets[i] - from); if (!perVar.ContainsKey(v) || a < perVar[v].a) perVar[v] = (a, i); } }
+    var rows = new List<string>(); int fired = 0;
+    agent.BehaviourFinished += (plan, target, role, name, type, grab, start, look, ret, end, endedBy) => { fired++; rows.Add($"{role}|{type}|{start - grab:F2}|{(look >= 0 ? (look - grab).ToString("F2") : "-")}|{(ret >= 0 ? (ret - grab).ToString("F2") : "-")}|{end - grab:F2}|{endedBy}"); };
+    var dummy = new GameObject("DummyMug").transform;
+    string[] roles = { "Owned", "Neutral", "AgentOwned", "Owned", "Neutral", "AgentOwned", "Owned", "Neutral", "Neutral" };
+    float[] iti = { 1.0f, 1.7f, 1.2f, 2.4f, 1.0f, 1.9f, 1.3f, 2.2f, 1.1f }, fore = { 0.8f, 1.5f, 1.1f, 0.95f, 1.3f, 0.8f, 1.2f, 1.45f, 0.9f };
+    agent.BeginBlock();
+    var windows = new List<List<(float t, Vector3 h, Vector3 g, float blink)>>();
+    float minWindowAngle = 99f, minAmbientAngle = 99f; int ambientPlays = 0, early = 0;
+    for (int k = 0; k < roles.Length; k++)
+    {
+        yield return new WaitForSeconds(iti[k]);
+        agent.RestartIdle();                       // hand rests on the oval
+        yield return new WaitForSeconds(fore[k]);
+        agent.CueOnset(); float cue = Time.time; int firedBefore = fired;
+        var rec = new List<(float, Vector3, Vector3, float)>();
+        while (Time.time - cue < 1.5f)            // reach: cue -> pick
+        {
+            var g = (Vector3)gazeM.Invoke(idle, null);
+            minWindowAngle = Mathf.Min(minWindowAngle, MinAngle(head.position, g));
+            rec.Add((Time.time - cue, head.forward, g - head.position, idle.BlinkWeight));
+            yield return null;
+        }
+        windows.Add(rec);
+        if (fired != firedBefore) early++;
+        // the pick
+        dummy.position = layout.Mugs[k % 3].transform.position;
+        double grab = MonotonicClock.Now;
+        if (roles[k] == "AgentOwned") agent.ReactToPick(dummy, "B1-T" + k, roles[k], "mug", grab);
+        else { agent.SetParticipant(new long[]{1,2,3,4,5,6,7}[ambientPlays % 7] * 3 + k); agent.AmbientOnPick("B1-T" + k, roles[k], roles[k], "mug", grab); ambientPlays++; }
+        float p0 = Time.time;
+        while (Time.time - p0 < 3.0f)
+        {
+            dummy.position += new Vector3(0f, 0.15f, -0.1f) * Time.deltaTime;   // carried toward the square
+            if (roles[k] != "AgentOwned" && amb.Current == AgentAmbientMovement.Phase.Glance) { minAmbientAngle = Mathf.Min(minAmbientAngle, MinAngle(head.position, amb.GlanceTarget)); Track(amb.CurrentVariant.ToString(), head.position, amb.GlanceTarget); }
+            if (Time.time - p0 > 1.0f && Time.time - p0 < 1.0f + Time.deltaTime * 1.5f) agent.TrialEnded();   // placement confirmed ~1 s after the grab
+            yield return null;
+        }
+    }
+    agent.EndBlock();
+    // agent absent: nothing fires
+    int before = fired; agent.SetPresent(false); agent.AmbientOnPick("B2-T1", "Owned", "Owned", "mug", MonotonicClock.Now); agent.ReactToPick(dummy, "B2-T2", "AgentOwned", "mug", MonotonicClock.Now);
+    yield return new WaitForSeconds(3.5f);
+    // response window: identical across trials, and not static
+    float maxHead = 0f, maxGaze = 0f, motion = 0f;
+    for (float tq = 0.05f; tq < 1.45f; tq += 0.05f)
+    {
+        var at = windows.Select(w => w.OrderBy(x => Mathf.Abs(x.t - tq)).First()).ToList();
+        foreach (var a in at) foreach (var b in at) { maxHead = Mathf.Max(maxHead, Vector3.Angle(a.h, b.h)); maxGaze = Mathf.Max(maxGaze, Vector3.Angle(a.g, b.g)); }
+    }
+    var w0 = windows[0]; motion = w0.Max(x => Vector3.Angle(x.g, w0[0].g));
+    var blinkT = windows.Select(w => { var b = w.FirstOrDefault(x => x.blink > 0.5f); return b.t; }).ToList();
+    Log($"picks {roles.Length}, behaviours {fired - (fired - before)} (agent absent added {fired - before}); before-pick firings {early}");
+    foreach (var r in rows) Log("  " + r);
+    Log($"ambient plays {ambientPlays}; closest ambient gaze target to a mug/square/oval {minAmbientAngle:F1} deg; closest response-window gaze target {minWindowAngle:F1} deg");
+    Log($"response window over {windows.Count} trials: max head-direction difference {maxHead:F2} deg, max gaze-target difference {maxGaze:F2} deg; first blink at {string.Join(",", blinkT.Select(x => x.ToString("F2")))} s; gaze target moves {motion:F2} deg within a window (not static)");
+    foreach (var kv in perVar) Log($"  {kv.Key}: closest {kv.Value.a:F1} deg to target #{kv.Value.i} (0-2 mugs, 3 square, 4 oval)");
+    Log("DONE");
+}
+layout.StartCoroutine(Run());
+return "ok";
